@@ -141,6 +141,11 @@ func (v *videoFeed) gpuVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	// The initialization segment and replayed fragments are not new frames.
 	uncounted := 1 + len(g.recent)
+	// The page jumps to the newest frame once it has received this much.
+	replay := 0
+	if g.init != nil {
+		replay = len(g.init) + g.recentSize
+	}
 	v.mu.Unlock()
 	defer func() {
 		v.mu.Lock()
@@ -162,6 +167,7 @@ func (v *videoFeed) gpuVideo(w http.ResponseWriter, r *http.Request) {
 		mode = "full"
 	}
 	w.Header().Set("X-WinControl-Video", mode)
+	w.Header().Set("X-WinControl-Replay", strconv.Itoa(replay))
 	if conn, ok := r.Context().Value(videoConnKey{}).(*net.TCPConn); ok {
 		// A small kernel queue lets a viewer on a slow link fall behind here,
 		// where it is noticed, and still holds a whole keyframe.
@@ -281,9 +287,9 @@ func (v *videoFeed) encodeGPU(ctx context.Context, g *gpuStream) error {
 	if !g.full && v.fps > 1 {
 		// Without Vulkan, compare on the CPU. mpdecimate with zero
 		// thresholds drops a frame only when every 8x8 block it compares
-		// matches the last frame it passed. It also passes four frames a
-		// second, because a browser can fail to show a lone frame until the
-		// next one arrives.
+		// matches the last frame it passed. It also passes about four frames
+		// a second (every other frame below 8 fps), because a browser can
+		// fail to show a lone frame until the next one arrives.
 		// It skips the first 8 columns and any remainder of its 4-pixel
 		// grid, so the frame is padded to bring every desktop pixel into a
 		// compared block.

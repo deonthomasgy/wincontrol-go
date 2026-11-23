@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -339,6 +340,8 @@ type desktopControl struct {
 	owner    string
 	lease    *time.Timer
 	deadline time.Time
+	// Held while an RDP connection starts.
+	rdp sync.Mutex
 }
 
 const dragLease = 4 * time.Second
@@ -451,7 +454,14 @@ func (c *desktopControl) apply(parent context.Context, input desktopInput) strin
 	if input.Action == "drag-down" {
 		c.owner = input.Pointer
 	}
-	err := c.worker.send(ctx, input)
+	// A command handed to the bridge runs to its end there, whether or not
+	// anyone still waits for it. So wait for it even when the viewer leaves:
+	// a glide that ends by pressing the button must finish before the
+	// button is released, and before the next input starts.
+	deadline, _ := ctx.Deadline()
+	work, done := context.WithDeadline(context.WithoutCancel(parent), deadline)
+	defer done()
+	err := c.worker.send(work, input)
 	if drag {
 		switch {
 		case err != nil:
@@ -485,9 +495,54 @@ func (c *desktopControl) apply(parent context.Context, input desktopInput) strin
 // Input arrives over one WebSocket per viewer. The first message carries the
 // control credential; each later message is one input. Inputs run in the
 // order sent, and only a failure is answered.
-func (c *desktopControl) serve(w http.ResponseWriter, r *http.Request) {
+// Accepts only requests from the viewer page itself.
+func sameOrigin(r *http.Request) bool {
 	origin, err := url.Parse(r.Header.Get("Origin"))
-	if err != nil || origin.Host != r.Host || (origin.Scheme != "http" && origin.Scheme != "https") {
+	return err == nil && origin.Host == r.Host && (origin.Scheme == "http" || origin.Scheme == "https")
+}
+
+// Starts the RDP connection again. Needs the control token, sent in a header
+// that a page on another site cannot set without the server's consent.
+func (c *desktopControl) reconnect(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-WinControl-Control")), []byte(c.token)) != 1 {
+		http.Error(w, "Open your control link to reconnect.", http.StatusForbidden)
+		return
+	}
+	if !c.rdp.TryLock() {
+		http.Error(w, "A reconnect is already running.", http.StatusConflict)
+		return
+	}
+	defer c.rdp.Unlock()
+	config, err := loadRDPConfig()
+	if err == nil {
+		if problem := config.missing(); problem != "" {
+			err = errors.New(problem)
+		}
+	}
+	if err != nil {
+		log.Printf("RDP reconnect: %v", err)
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	// Finish even if the page goes away: the new session should not be left
+	// half started.
+	ctx, cancel := context.WithTimeout(c.feed.ctx, 45*time.Second)
+	defer cancel()
+	log.Printf("RDP: connecting to %s as %s", config.host, config.user)
+	if err := c.feed.bridge.reconnectRDP(ctx, config, r.URL.Query().Get("trust") == "new"); err != nil {
+		log.Printf("RDP reconnect: %v", err)
+		if errors.Is(err, errCertificateChanged) {
+			w.Header().Set("X-WinControl-Certificate", "changed")
+		}
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	log.Printf("RDP: connected to %s", config.host)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *desktopControl) serve(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) {
 		http.Error(w, "Open the viewer to send input.", http.StatusForbidden)
 		return
 	}

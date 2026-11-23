@@ -188,9 +188,17 @@ func (v *videoFeed) status(w http.ResponseWriter, r *http.Request) {
 		Live     bool       `json:"live"`
 		FPS      int        `json:"fps"`
 		LastSent *time.Time `json:"lastSent,omitempty"`
+		// The viewer can start the RDP connection again.
+		Reconnect bool `json:"reconnect"`
+		// Some viewer received a frame recently, whatever this one sees.
+		Desktop bool `json:"desktop"`
 	}{}
+	if config, err := loadRDPConfig(); err == nil && config.missing() == "" {
+		result.Reconnect = true
+	}
 	v.mu.Lock()
 	now := time.Now()
+	result.Desktop = now.Sub(v.lastFrame) < 3*time.Second
 	if id := r.URL.Query().Get("stream"); id == "" {
 		result.Live = now.Sub(v.lastFrame) < 3*time.Second
 	} else if stream := v.streams[id]; stream != nil && !stream.lastSent.IsZero() {
@@ -454,6 +462,7 @@ func serveVideo(ctx context.Context, b bridge, timeout time.Duration, args []str
 	control := &desktopControl{feed: feed, token: token, slot: make(chan struct{}, 1), worker: inputWorker{bridge: b}}
 	defer control.close()
 	mux.HandleFunc("GET /input", control.serve)
+	mux.HandleFunc("POST /rdp/reconnect", control.reconnect)
 	mux.HandleFunc("POST /screenshot", feed.screenshotHandler())
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

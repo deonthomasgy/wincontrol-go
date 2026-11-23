@@ -1,6 +1,6 @@
 # wincontrol
 
-A Go CLI for the Windows desktop displayed by the existing FreeRDP Docker bridge. It runs from Linux and uses the bridge's active Windows session. The bridge must be running with FreeRDP visible on its X display and have `xdotool`, ImageMagick `import`, Tesseract, and GNU `timeout` installed.
+A Go CLI for the Windows desktop displayed by the existing FreeRDP Docker bridge. It runs from Linux and uses the bridge's active Windows session. The bridge must have FreeRDP visible on its X display, which `wincontrol reconnect` can start (see [Connecting to Windows](#connecting-to-windows)), and have `xdotool`, ImageMagick `import`, Tesseract, and GNU `timeout` installed.
 
 ## Build
 
@@ -35,6 +35,7 @@ wincontrol key Escape
 wincontrol key ctrl+F4
 wincontrol type 'QuickBooks'
 wincontrol shot /tmp/windows.png
+wincontrol reconnect
 ```
 
 Coordinates are relative to the FreeRDP window's top-left corner. `find` prints matching word or line centers, confidence, and text. Patterns are case-insensitive Go regular expressions. `wait` and `--wait-for` poll fresh frames and optionally save the first matching frame. Use a pattern specific to the new screen or dialog if the same text is already visible before an action. Screenshot output can go to stdout with `--shot -` or `shot -`.
@@ -111,6 +112,43 @@ Two mouse options sit beside the View and Control switch, and each browser remem
 - **Smooth mouse** makes the desktop's pointer glide to a new place instead of jumping there. The glide starts and stops gently, bows slightly off the straight line, and takes up to 0.4 seconds for a long trip. It applies to clicks, the start of a drag, and captured movement of 16 pixels or more.
 
 The link grants input access to its holder. The service uses HTTP on the configured LAN listener. Use a trusted network or a protected tunnel. Input travels over one WebSocket per viewer and runs in the order sent. Clicks are rejected if the desktop dimensions have changed since the displayed frame. After a failed input, the viewer shows the reason and the server discards whatever that viewer sent before it saw the failure. A viewer that disconnects during a drag releases the mouse button.
+
+## Connecting to Windows
+
+wincontrol can start the RDP connection itself. `wincontrol reconnect` and the viewer's **Reconnect** button run FreeRDP (`xfreerdp3`) in the bridge container and wait until its window shows the desktop. Use them when the connection dropped, Windows signed the session out, or the picture is stuck.
+
+A reconnect:
+
+1. starts the bridge container if it is stopped, or creates it from `image` if it is missing, with host networking;
+2. stops any FreeRDP client still running there, because Windows may allow the user only one session;
+3. starts Xvfb on the bridge display if nothing answers on it;
+4. starts FreeRDP at the display's size, or at `size`, with automatic reconnection for short network drops.
+
+Settings live in `~/.config/wincontrol/rdp.conf`, or the file named by `WINCONTROL_RDP_CONFIG`, one `key = value` per line:
+
+```
+# Name or address, with :port when not 3389.
+host = 192.168.1.20
+user = alice
+password-file = ~/.config/wincontrol/rdp-password
+# The rest are optional.
+domain = OFFICE
+# Used only to create a missing bridge container.
+image = my-rdp-bridge:latest
+size = 1536x960
+# Extra FreeRDP arguments, one per line.
+option = /gfx
+```
+
+Comments go on their own lines: everything after `=` is the value.
+
+The password comes from `WINCONTROL_RDP_PASSWORD`, then `password` or `password-file` in the file, then `WINDOWS_RDP_PASSWORD`. A file that holds the password must not be readable by other users. `WINCONTROL_RDP_HOST`, `WINCONTROL_RDP_USER` and `WINCONTROL_RDP_DOMAIN` override the file. For `wincontrol stream` running as a service, the variables must be in the service's environment, for example with `systemctl --user import-environment WINCONTROL_RDP_PASSWORD` before starting it, or use `password-file`.
+
+The arguments, password included, reach FreeRDP through a pipe: never a command line, a log or a file in the container. FreeRDP's output is in `/tmp/wincontrol-freerdp.log` inside the bridge.
+
+The viewer shows **Reconnect** in the toolbar, and **Reconnect RDP** on the waiting screen when the desktop is away, once the settings are complete and the page has the control link. Reconnecting a live desktop asks first; programs on the desktop keep running. A failed attempt says why, for example a rejected password or an unreachable host. Because the old client is stopped first, a failed attempt leaves the desktop disconnected.
+
+FreeRDP trusts a server's certificate the first time and refuses a different one later. Windows renews its own RDP certificate from time to time, so a refusal is usually harmless, but it can also mean the connection is being intercepted. The viewer then asks whether to trust the new certificate; on the command line, run `wincontrol reconnect --trust-new-certificate`.
 
 ## Screenshot details
 

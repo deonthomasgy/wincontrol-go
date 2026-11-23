@@ -28,6 +28,8 @@ Commands
   stream                       Serve live video and feed a virtual webcam (stream --help)
   control-link [URL]           Print a private browser control link
   status                       Show the RDP window and its size
+  reconnect [--trust-new-certificate]
+                               Start the RDP connection again (FreeRDP in the bridge)
   shot [--details] FILE        Save a JPEG, PNG, or lossless WebP and optionally print Mirage details
   find REGEX [REGEX...]        Find matching words or lines in a fresh screenshot
   wait [--shot FILE] REGEX     Wait for matching text and optionally save that frame
@@ -330,6 +332,34 @@ func run(ctx context.Context, args []string) error {
 	}
 	if action == "stream" {
 		return serveVideo(ctx, b, *timeout, global.Args()[1:])
+	}
+	if action == "reconnect" {
+		options := flag.NewFlagSet(action, flag.ContinueOnError)
+		options.Usage = global.Usage
+		trustNew := options.Bool("trust-new-certificate", false, "trust the certificate the server presents now")
+		if err := options.Parse(global.Args()[1:]); err != nil {
+			return err
+		}
+		if options.NArg() != 0 {
+			return errors.New("usage: wincontrol reconnect [--trust-new-certificate]")
+		}
+		config, err := loadRDPConfig()
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(ctx, max(*timeout, 45*time.Second))
+		defer cancel()
+		if err := b.reconnectRDP(ctx, config, *trustNew); err != nil {
+			if errors.Is(err, errCertificateChanged) {
+				return fmt.Errorf("%w: run wincontrol reconnect --trust-new-certificate", err)
+			}
+			return err
+		}
+		if err := b.connect(ctx); err != nil {
+			return err
+		}
+		fmt.Printf("connected to %s as %s: FreeRDP window %s on %s\n", config.host, config.user, b.window, b.display)
+		return nil
 	}
 	options := flag.NewFlagSet(action, flag.ContinueOnError)
 	options.Usage = global.Usage
