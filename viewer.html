@@ -557,6 +557,8 @@ sessionStorage.removeItem('control')
 let enabled = false
 let queue = []
 let drag = null
+let wheel = null
+const wheelX = {direction:0}, wheelY = {direction:0}
 // Input travels over one WebSocket and runs in the order sent. The server
 // answers only a failure. Each input carries the number of failures seen so
 // far, so the server can discard what was sent before this page heard of one.
@@ -600,6 +602,7 @@ function showMode() {
 }
 function stopInput() {
   cancelDrag()
+  resetWheel()
   queue = queue.filter(input => input.action === 'drag-cancel')
   keyboard.blur()
 }
@@ -653,6 +656,7 @@ view.onclick = () => enable(false)
 function fail(message) {
   queue = []
   cancelDrag()
+  resetWheel()
   keyboard.blur()
   feedback.textContent = message
 }
@@ -754,6 +758,7 @@ screen.addEventListener('pointerdown', event => {
   const point = inputPoint(event)
   if (!point) return
   event.preventDefault()
+  resetWheel()
   screen.setPointerCapture(event.pointerId)
   keyboard.focus({preventScroll:true})
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
@@ -797,46 +802,52 @@ screen.addEventListener('lostpointercapture', event => {
 })
 window.addEventListener('blur', cancelDrag)
 window.addEventListener('pagehide', cancelDrag)
-// The wheel scrolls whatever is under the pointer on the desktop, which first
-// moves there. A notch of a mouse wheel is about 100 pixels in browsers and
-// 120 units in Windows; scrolling sends whole notches and carries the rest
-// over, so a touchpad's small steps add up. Ctrl or Command with the wheel
-// still zooms the page.
-let wheel = null
-const wheelRest = {x:0, y:0}
-function sendWheel() {
-  const pending = wheel
+window.addEventListener('blur', resetWheel)
+function resetWheel() {
+  if (wheel) cancelAnimationFrame(wheel.frame)
   wheel = null
-  if (!pending || !enabled || stale || drag) return
-  const notches = axis => {
-    const total = wheelRest[axis] + pending[axis]
-    const whole = Math.trunc(total / 120)
-    wheelRest[axis] = total - whole * 120
-    return whole
+  wheelX.direction = wheelY.direction = 0
+}
+
+// Convert each axis to whole notches. Start pixel scrolling after 12 pixels
+// so a short trackpad swipe registers, then send a notch every 100 pixels.
+function wheelNotches(axis, delta, mode, time) {
+  if (!delta) return 0
+  const step = mode === 1 ? 3 : mode === 2 ? 1 / 8 : 100
+  const direction = Math.sign(delta)
+  if (direction !== axis.direction || mode !== axis.mode || time - axis.time > 200) {
+    axis.rest = mode === 0 ? step - 12 : 0
+    axis.direction = direction
+    axis.mode = mode
   }
-  const deltaX = notches('x'), deltaY = notches('y')
-  if (deltaX || deltaY) enqueue({action:'wheel', ...pending.point, deltaX, deltaY})
+  axis.time = time
+  const distance = axis.rest + Math.abs(delta)
+  axis.rest = distance % step
+  return direction * Math.floor(distance / step)
+}
+function sendWheel() {
+  const {point, deltaX, deltaY} = wheel
+  wheel = null
+  if (deltaX || deltaY) {
+    enqueue({action:'wheel', ...point, deltaX:Math.max(-100, Math.min(100, deltaX)), deltaY:Math.max(-100, Math.min(100, deltaY))})
+  }
 }
 screen.addEventListener('wheel', event => {
   if (!enabled || stale || drag || event.ctrlKey || event.metaKey) return
   const point = inputPoint(event)
   if (!point) return
   event.preventDefault()
-  // Windows units: a notch is 3 lines, or about 100 pixels.
-  const scale = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 960 : 1.2
-  let x = event.deltaX * scale, y = event.deltaY * scale
+  const mode = event.deltaMode
+  let x = event.deltaX, y = event.deltaY
   // Shift turns a vertical wheel sideways, as in Windows.
   if (event.shiftKey && !x) [x, y] = [y, 0]
-  // A change of direction drops what was left over from the other way.
-  if (Math.sign(x) && Math.sign(x) !== Math.sign(wheelRest.x)) wheelRest.x = 0
-  if (Math.sign(y) && Math.sign(y) !== Math.sign(wheelRest.y)) wheelRest.y = 0
-  if (!wheel) {
-    wheel = {x:0, y:0}
-    requestAnimationFrame(sendWheel)
-  }
+  const deltaX = wheelNotches(wheelX, x, mode, event.timeStamp)
+  const deltaY = wheelNotches(wheelY, y, mode, event.timeStamp)
+  if (!deltaX && !deltaY) return
+  if (!wheel) wheel = {deltaX:0, deltaY:0, frame:requestAnimationFrame(sendWheel)}
   wheel.point = point
-  wheel.x += x
-  wheel.y += y
+  wheel.deltaX += deltaX
+  wheel.deltaY += deltaY
 }, {passive:false})
 screen.addEventListener('contextmenu', event => { if (enabled) event.preventDefault() })
 screen.addEventListener('mousedown', event => { if (enabled) event.preventDefault() })
