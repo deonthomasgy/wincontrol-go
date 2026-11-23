@@ -29,7 +29,7 @@ Commands
   control-link [URL]           Print a private browser control link
   status                       Show the RDP window and its size
   reconnect [--trust-new-certificate]
-                               Start the RDP connection again (FreeRDP in the bridge)
+                               Start the RDP connection again
   shot [--details] FILE        Save a JPEG, PNG, or lossless WebP and optionally print Mirage details
   find REGEX [REGEX...]        Find matching words or lines in a fresh screenshot
   wait [--shot FILE] REGEX     Wait for matching text and optionally save that frame
@@ -46,11 +46,17 @@ Action options (before arguments)
   --wait-for REGEX             Wait for matching text following the action
 
 Global options (before the command)
-  --container NAME             RDP container (default codex-windows-rdp-bridge)
-  --display DISPLAY            X display (default :98)
+  --viewer URL                 Stream service holding the RDP connection (default http://127.0.0.1:8765)
+  --container NAME             Use the FreeRDP window in this bridge container (default codex-windows-rdp-bridge)
+  --display DISPLAY            X display of the bridge (default :98)
   --timeout DURATION           Command deadline, or bridge operation timeout for stream (default 30s)
 
-Coordinates are relative to the RDP window, starting at 0,0. Text matches are case-insensitive.
+wincontrol connects to Windows itself (see README, "Connecting to Windows"): the
+stream service holds the connection and the other commands go through it.
+Naming --container or --display, or mode = bridge in the RDP settings, uses the
+bridge container's FreeRDP window instead.
+
+Coordinates are relative to the desktop, starting at 0,0. Text matches are case-insensitive.
 `
 
 type bridge struct {
@@ -166,8 +172,8 @@ type match struct {
 	text string
 }
 
-func (b bridge) find(ctx context.Context, image []byte, pattern *regexp.Regexp) ([]match, error) {
-	out, err := b.run(ctx, image, "tesseract", "stdin", "stdout", "tsv")
+func findText(ctx context.Context, d desktop, image []byte, pattern *regexp.Regexp) ([]match, error) {
+	out, err := d.ocr(ctx, image, "tsv")
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +259,7 @@ func pause(ctx context.Context, duration time.Duration) error {
 	}
 }
 
-func (b bridge) capture(ctx context.Context, path string, pattern *regexp.Regexp, wait, details bool) error {
+func capture(ctx context.Context, d desktop, path string, pattern *regexp.Regexp, wait, details bool) error {
 	format := "jpeg"
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".webp":
@@ -265,12 +271,12 @@ func (b bridge) capture(ctx context.Context, path string, pattern *regexp.Regexp
 		format = "png"
 	}
 	for {
-		image, err := b.screenshot(ctx, format)
+		image, err := d.screenshot(ctx, format)
 		if err != nil {
 			return err
 		}
 		if pattern != nil {
-			matches, err := b.find(ctx, image, pattern)
+			matches, err := findText(ctx, d, image, pattern)
 			if err != nil {
 				return err
 			}
@@ -315,10 +321,17 @@ func run(ctx context.Context, args []string) error {
 	b := bridge{}
 	global.StringVar(&b.container, "container", "codex-windows-rdp-bridge", "RDP container")
 	global.StringVar(&b.display, "display", ":98", "X display")
+	viewer := global.String("viewer", "http://127.0.0.1:8765", "stream service URL")
 	timeout := global.Duration("timeout", 30*time.Second, "overall deadline")
 	if err := global.Parse(args); err != nil {
 		return err
 	}
+	bridgeNamed := false
+	global.Visit(func(f *flag.Flag) {
+		if f.Name == "container" || f.Name == "display" {
+			bridgeNamed = true
+		}
+	})
 	if global.NArg() == 0 {
 		return errors.New("command required (see --help)")
 	}
@@ -330,8 +343,24 @@ func run(ctx context.Context, args []string) error {
 	if action == "control-link" {
 		return b.controlLink(global.Args()[1:])
 	}
+	// The RDP settings say whether wincontrol connects itself.
+	direct := false
+	if !bridgeNamed {
+		mode, err := rdpMode()
+		if err != nil {
+			return err
+		}
+		direct = directMode(mode)
+	}
 	if action == "stream" {
-		return serveVideo(ctx, b, *timeout, global.Args()[1:])
+		return serveVideo(ctx, b, direct, *timeout, global.Args()[1:])
+	}
+	var service *serviceClient
+	if direct {
+		var err error
+		if service, err = newServiceClient(*viewer, b); err != nil {
+			return err
+		}
 	}
 	if action == "reconnect" {
 		options := flag.NewFlagSet(action, flag.ContinueOnError)
@@ -349,6 +378,19 @@ func run(ctx context.Context, args []string) error {
 		}
 		ctx, cancel := context.WithTimeout(ctx, max(*timeout, 45*time.Second))
 		defer cancel()
+		if service != nil {
+			if err := service.reconnect(ctx, *trustNew); err != nil {
+				if errors.Is(err, errCertificateChanged) {
+					return fmt.Errorf("%w: run wincontrol reconnect --trust-new-certificate", err)
+				}
+				return err
+			}
+			line, err := service.describe(ctx)
+			if err == nil {
+				fmt.Println("connected:", line)
+			}
+			return err
+		}
 		if err := b.reconnectRDP(ctx, config, *trustNew); err != nil {
 			if errors.Is(err, errCertificateChanged) {
 				return fmt.Errorf("%w: run wincontrol reconnect --trust-new-certificate", err)
@@ -437,43 +479,37 @@ func run(ctx context.Context, args []string) error {
 
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
-	if err := b.connect(ctx); err != nil {
-		return err
+	var d desktop = service
+	if service == nil {
+		if err := b.connect(ctx); err != nil {
+			return err
+		}
+		d = &b
 	}
-	var input []string
 	switch action {
 	case "status":
-		width, height, err := b.dimensions(ctx)
+		line, err := d.describe(ctx)
 		if err == nil {
-			fmt.Printf("%s %s window=%s %dx%d\n", b.container, b.display, b.window, width, height)
+			fmt.Println(line)
 		}
 		return err
 	case "move", "click", "dbl":
-		width, height, err := b.dimensions(ctx)
+		width, height, err := d.size(ctx)
 		if err != nil {
 			return err
 		}
 		if x >= width || y >= height {
-			return fmt.Errorf("coordinates (%d,%d) are outside the %dx%d RDP window", x, y, width, height)
+			return fmt.Errorf("coordinates (%d,%d) are outside the %dx%d desktop", x, y, width, height)
 		}
-		input = []string{"mousemove", "--window", b.window, strconv.Itoa(x), strconv.Itoa(y)}
-		if action == "click" {
-			input = append(input, "click", "1")
-		}
-		if action == "dbl" {
-			input = append(input, "click", "--repeat", "2", "--delay", "120", "1")
+		if err := d.point(ctx, action, x, y); err != nil {
+			return err
 		}
 	case "key":
-		if err := b.sendKeys(ctx, values...); err != nil {
+		if err := d.keys(ctx, values...); err != nil {
 			return err
 		}
 	case "type":
-		if err := b.sendText(ctx, values[0], 40); err != nil {
-			return err
-		}
-	}
-	if len(input) > 0 {
-		if _, err := b.run(ctx, nil, append([]string{"xdotool"}, input...)...); err != nil {
+		if err := d.text(ctx, values[0], 40); err != nil {
 			return err
 		}
 	}
@@ -485,7 +521,7 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	return b.capture(ctx, path, pattern, waitFor != "", details)
+	return capture(ctx, d, path, pattern, waitFor != "", details)
 }
 
 func main() {

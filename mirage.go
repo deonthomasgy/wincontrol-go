@@ -78,14 +78,22 @@ func (v *videoFeed) screenshotHandler() http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), v.timeout)
 		defer cancel()
 		b := v.bridge
-		if err := b.connect(ctx); err != nil {
-			http.Error(w, "The RDP window is unavailable.", http.StatusServiceUnavailable)
-			return
-		}
-		image, err := b.screenshot(ctx, "jpeg")
-		if err != nil {
-			http.Error(w, "Could not capture the RDP window.", http.StatusBadGateway)
-			return
+		var image []byte
+		var err error
+		if v.direct != nil {
+			if image, err = v.direct.screenshot(ctx, "jpeg"); err != nil {
+				http.Error(w, "Windows is not connected.", http.StatusServiceUnavailable)
+				return
+			}
+		} else {
+			if err := b.connect(ctx); err != nil {
+				http.Error(w, "The RDP window is unavailable.", http.StatusServiceUnavailable)
+				return
+			}
+			if image, err = b.screenshot(ctx, "jpeg"); err != nil {
+				http.Error(w, "Could not capture the RDP window.", http.StatusBadGateway)
+				return
+			}
 		}
 		result := struct {
 			JPEG    []byte          `json:"jpeg"`
@@ -101,7 +109,7 @@ func (v *videoFeed) screenshotHandler() http.HandlerFunc {
 			}
 			ocr, stop := context.WithTimeout(r.Context(), v.timeout)
 			defer stop()
-			text, ocrErr := b.run(ocr, image, "tesseract", "stdin", "stdout", "--psm", "11")
+			text, ocrErr := b.ocr(ocr, image, "--psm", "11")
 			result.OCRText = strings.TrimSpace(string(text))
 			result.Error = "Mirage was unavailable."
 			if ocrErr != nil {
@@ -115,4 +123,29 @@ func (v *videoFeed) screenshotHandler() http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(result)
 	}
+}
+
+// Runs Tesseract on an image, with these options after its input and output.
+// Uses the host's Tesseract, or else the bridge container's.
+func (b bridge) ocr(ctx context.Context, image []byte, options ...string) ([]byte, error) {
+	args := append([]string{"stdin", "stdout"}, options...)
+	if path, err := exec.LookPath("tesseract"); err == nil {
+		cmd := exec.CommandContext(ctx, path, args...)
+		cmd.Stdin = bytes.NewReader(image)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			if detail := strings.TrimSpace(stderr.String()); detail != "" {
+				return nil, fmt.Errorf("tesseract: %w (%s)", err, detail)
+			}
+			return nil, fmt.Errorf("tesseract: %w", err)
+		}
+		return out, nil
+	}
+	out, err := b.run(ctx, image, append([]string{"tesseract"}, args...)...)
+	if err != nil {
+		return nil, fmt.Errorf("%w (install tesseract-ocr for text recognition without the bridge container)", err)
+	}
+	return out, nil
 }

@@ -23,6 +23,9 @@ type rdpConfig struct {
 	// WIDTHxHEIGHT for a display wincontrol starts, and for the session.
 	size    string
 	options []string
+	// direct: wincontrol connects itself. bridge: FreeRDP runs in the bridge
+	// container. Empty means direct when this build includes FreeRDP.
+	mode string
 }
 
 func rdpConfigPath() (string, error) {
@@ -84,6 +87,14 @@ func loadRDPConfig() (rdpConfig, error) {
 				c.image = value
 			case "size":
 				c.size = value
+			case "mode":
+				if value != "direct" && value != "bridge" {
+					return c, fmt.Errorf("%s:%d: mode must be direct or bridge", path, n)
+				}
+				if value == "direct" && !freerdpBuiltIn {
+					return c, fmt.Errorf("%s:%d: this wincontrol was built without FreeRDP, so it cannot connect directly", path, n)
+				}
+				c.mode = value
 			case "option":
 				c.options = append(c.options, value)
 			case "password":
@@ -152,6 +163,46 @@ func loadRDPConfig() (rdpConfig, error) {
 		}
 	}
 	return c, nil
+}
+
+// Reads only the mode setting, so commands that need no credentials never
+// read a password. Returns "" when the file or the setting is missing.
+func rdpMode() (string, error) {
+	path, err := rdpConfigPath()
+	if err != nil {
+		return "", err
+	}
+	file, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	mode := ""
+	lines := bufio.NewScanner(file)
+	for n := 1; lines.Scan(); n++ {
+		key, value, _ := strings.Cut(strings.TrimSpace(lines.Text()), "=")
+		if strings.TrimSpace(key) != "mode" {
+			continue
+		}
+		switch mode = strings.TrimSpace(value); mode {
+		case "bridge":
+		case "direct":
+			if !freerdpBuiltIn {
+				return "", fmt.Errorf("%s:%d: this wincontrol was built without FreeRDP, so it cannot connect directly", path, n)
+			}
+		default:
+			return "", fmt.Errorf("%s:%d: mode must be direct or bridge", path, n)
+		}
+	}
+	return mode, lines.Err()
+}
+
+// Reports whether a mode setting means connecting directly.
+func directMode(mode string) bool {
+	return mode == "direct" || mode == "" && freerdpBuiltIn
 }
 
 // Reports what is missing before a connection can start, or "".

@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -33,6 +34,7 @@ type videoFeed struct {
 	fullVideo bool                 // the mode for viewers that do not ask for one
 	ctx       context.Context
 	bridge    bridge
+	direct    *directSession // set when wincontrol is the RDP client
 	fps       int
 	timeout   time.Duration
 	mu        sync.Mutex
@@ -81,6 +83,20 @@ func (v *videoFeed) publish(frame []byte) {
 }
 
 func (v *videoFeed) produce(ctx context.Context) {
+	if v.direct != nil {
+		for ctx.Err() == nil {
+			if width, height, ok := v.direct.size(); ok {
+				_, err := v.grabFrames(ctx, rawVideoInput(width, height, v.fps), func(ctx context.Context, out io.Writer) error {
+					return v.direct.feed(ctx, out, width, height, v.fps, false)
+				})
+				if err != nil && ctx.Err() == nil && !errors.Is(err, errNotConnected) && !errors.Is(err, errDesktopResized) {
+					log.Printf("capture: %v", err)
+				}
+			}
+			_ = pause(ctx, 250*time.Millisecond)
+		}
+		return
+	}
 	probe, cancel := context.WithTimeout(ctx, v.timeout)
 	hostX, _ := v.bridge.hostDisplay(probe)
 	cancel()
@@ -113,23 +129,76 @@ func (v *videoFeed) produce(ctx context.Context) {
 }
 
 func (v *videoFeed) grabX11(parent context.Context, b bridge) (published bool, err error) {
-	ctx, cancel := context.WithCancel(parent)
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "fatal",
-		"-f", "x11grab", "-framerate", strconv.Itoa(v.fps), "-window_id", b.window, "-i", b.display,
-		"-c:v", "mjpeg", "-threads", "1", "-q:v", "4", "-f", "mpjpeg", "pipe:1")
+	return v.grabFrames(parent, []string{"-f", "x11grab", "-framerate", strconv.Itoa(v.fps), "-window_id", b.window, "-i", b.display}, nil)
+}
+
+// FFmpeg input options for raw BGRX frames written to its standard input.
+func rawVideoInput(width, height, fps int) []string {
+	return []string{"-f", "rawvideo", "-pixel_format", "bgr0", "-video_size", fmt.Sprintf("%dx%d", width, height), "-framerate", strconv.Itoa(fps), "-i", "pipe:0"}
+}
+
+// Starts FFmpeg. With feed set, feed writes FFmpeg's standard input until it
+// returns. The returned function ends FFmpeg and the feed, and reports why
+// the feed stopped.
+func startFFmpeg(ctx context.Context, args []string, feed func(context.Context, io.Writer) error) (io.Reader, func() error, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	cmd.Stderr = os.Stderr
+	var stdin io.WriteCloser
+	var err error
+	if feed != nil {
+		if stdin, err = cmd.StdinPipe(); err != nil {
+			cancel()
+			return nil, nil, err
+		}
+	}
 	out, err := cmd.StdoutPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
 	if err != nil {
 		cancel()
-		return false, err
+		return nil, nil, err
 	}
-	if err := cmd.Start(); err != nil {
+	fed := make(chan error, 1)
+	if feed != nil {
+		go func() {
+			err := feed(ctx, stdin)
+			// The end of the input ends FFmpeg.
+			stdin.Close()
+			fed <- err
+		}()
+	} else {
+		fed <- nil
+	}
+	return out, func() error {
 		cancel()
+		cmd.Wait()
+		// Writing fails once FFmpeg has gone; that is not why it went.
+		if err := <-fed; err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, os.ErrClosed) && !errors.Is(err, syscall.EPIPE) {
+			return err
+		}
+		return nil
+	}, nil
+}
+
+// Reports whether the feed's error, rather than err, says why FFmpeg ended.
+func feedExplains(err, fed error) bool {
+	return err == nil || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(fed, errNotConnected) || errors.Is(fed, errDesktopResized)
+}
+
+// Encodes the input as Motion JPEG and publishes each frame.
+func (v *videoFeed) grabFrames(ctx context.Context, input []string, feed func(context.Context, io.Writer) error) (published bool, err error) {
+	args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "fatal"}, input...)
+	out, stop, err := startFFmpeg(ctx, append(args, "-c:v", "mjpeg", "-threads", "1", "-q:v", "4", "-f", "mpjpeg", "pipe:1"), feed)
+	if err != nil {
 		return false, err
 	}
 	defer func() {
-		cancel()
-		cmd.Wait()
+		if fed := stop(); fed != nil && feedExplains(err, fed) {
+			err = fed
+		}
 	}()
 	reader := multipart.NewReader(out, "ffmpeg")
 	for {
@@ -192,9 +261,16 @@ func (v *videoFeed) status(w http.ResponseWriter, r *http.Request) {
 		Reconnect bool `json:"reconnect"`
 		// Some viewer received a frame recently, whatever this one sees.
 		Desktop bool `json:"desktop"`
+		// Why wincontrol's own RDP connection is down.
+		Problem string `json:"problem,omitempty"`
 	}{}
 	if config, err := loadRDPConfig(); err == nil && config.missing() == "" {
 		result.Reconnect = true
+	}
+	if v.direct != nil {
+		if state := v.direct.state(); !state.Connected {
+			result.Problem = state.Problem
+		}
 	}
 	v.mu.Lock()
 	now := time.Now()
@@ -327,7 +403,7 @@ func ffmpegWorks(ctx context.Context, input []string, filter string) bool {
 // A host-network bridge feeds the webcam straight from its X display and
 // converts the frames to NV12 on the GPU. Every path writes limited-range
 // NV12, so the camera keeps its format when the feed restarts on another path.
-func cameraLoop(ctx context.Context, b bridge, setting, url string, fps int) {
+func cameraLoop(ctx context.Context, b bridge, direct *directSession, setting, url string, fps int) {
 	const (
 		gpuPath = iota
 		softwarePath
@@ -341,10 +417,18 @@ func cameraLoop(ctx context.Context, b bridge, setting, url string, fps int) {
 	for ctx.Err() == nil {
 		if device := cameraDevice(setting); device != "" {
 			probe, stop := context.WithTimeout(ctx, 5*time.Second)
-			host, err := b.hostDisplay(probe)
-			// While the RDP window is away, wait for it. The Motion JPEG feed
-			// would keep the webcam on software encoding after it returns.
-			ready := err == nil && (!host || b.connect(probe) == nil)
+			var host, ready bool
+			if direct != nil {
+				// wincontrol's own connection feeds the webcam from the
+				// Motion JPEG feed.
+				ready = direct.current() != nil
+			} else {
+				var err error
+				host, err = b.hostDisplay(probe)
+				// While the RDP window is away, wait for it. The Motion JPEG feed
+				// would keep the webcam on software encoding after it returns.
+				ready = err == nil && (!host || b.connect(probe) == nil)
+			}
 			stop()
 			if ready {
 				grab := []string{"-f", "x11grab", "-framerate", rate, "-window_id", b.window, "-i", b.display}
@@ -403,7 +487,7 @@ func cameraLoop(ctx context.Context, b bridge, setting, url string, fps int) {
 	}
 }
 
-func serveVideo(ctx context.Context, b bridge, timeout time.Duration, args []string) error {
+func serveVideo(ctx context.Context, b bridge, direct bool, timeout time.Duration, args []string) error {
 	flags := flag.NewFlagSet("stream", flag.ContinueOnError)
 	address := flags.String("listen", "0.0.0.0:8765", "viewer listen address")
 	device := flags.String("device", "auto", "webcam: auto, off, or a V4L2 loopback device path")
@@ -424,7 +508,11 @@ func serveVideo(ctx context.Context, b bridge, timeout time.Duration, args []str
 			return fmt.Errorf("%s must be a V4L2 character device", *device)
 		}
 	}
-	if *device != "off" {
+	if direct {
+		if _, err := exec.LookPath("ffmpeg"); err != nil {
+			return fmt.Errorf("wincontrol's own RDP connection needs host FFmpeg to send video: %w", err)
+		}
+	} else if *device != "off" {
 		if _, err := exec.LookPath("ffmpeg"); err != nil {
 			return fmt.Errorf("webcam output needs host FFmpeg: %w", err)
 		}
@@ -453,7 +541,15 @@ func serveVideo(ctx context.Context, b bridge, timeout time.Duration, args []str
 	url := "http://" + net.JoinHostPort(ip.String(), strconv.Itoa(endpoint.Port))
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	feed := &videoFeed{ctx: ctx, bridge: b, fps: *fps, timeout: timeout, gpu: make(map[bool]*gpuStream), behind: make(map[string]time.Time), fullVideo: *video == "full", readers: make(map[chan []byte]struct{}), streams: make(map[string]*streamStats)}
+	var session *directSession
+	if direct {
+		session = startDirect(ctx)
+		defer func() {
+			cancel()
+			<-session.done
+		}()
+	}
+	feed := &videoFeed{ctx: ctx, bridge: b, direct: session, fps: *fps, timeout: timeout, gpu: make(map[bool]*gpuStream), behind: make(map[string]time.Time), fullVideo: *video == "full", readers: make(map[chan []byte]struct{}), streams: make(map[string]*streamStats)}
 	token, err := b.controlToken(strconv.Itoa(endpoint.Port), true)
 	if err != nil {
 		return fmt.Errorf("initialize browser control: %w", err)
@@ -472,6 +568,9 @@ func serveVideo(ctx context.Context, b bridge, timeout time.Duration, args []str
 	mux.HandleFunc("GET /desktop.mp4", feed.gpuVideo)
 	mux.HandleFunc("GET /frames", feed.stream)
 	mux.HandleFunc("GET /status", feed.status)
+	mux.HandleFunc("GET /api/state", control.apiState)
+	mux.HandleFunc("GET /api/screenshot", control.apiScreenshot)
+	mux.HandleFunc("POST /api/input", control.apiInput)
 	server := &http.Server{
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
 			return context.WithValue(ctx, videoConnKey{}, conn)
@@ -500,13 +599,17 @@ func serveVideo(ctx context.Context, b bridge, timeout time.Duration, args []str
 			mux.ServeHTTP(w, r)
 		}),
 	}
-	log.Printf("RDP viewer at %s (listening on %s)", url, listener.Addr())
+	if direct {
+		log.Printf("RDP viewer at %s (listening on %s), connecting to Windows directly", url, listener.Addr())
+	} else {
+		log.Printf("RDP viewer at %s (listening on %s), showing %s on %s", url, listener.Addr(), b.container, b.display)
+	}
 	var camera sync.WaitGroup
 	if *device != "off" {
 		camera.Add(1)
 		go func() {
 			defer camera.Done()
-			cameraLoop(ctx, b, *device, url+"/stream.mjpeg", *fps)
+			cameraLoop(ctx, b, session, *device, url+"/stream.mjpeg", *fps)
 		}()
 	}
 	stopped := make(chan struct{})

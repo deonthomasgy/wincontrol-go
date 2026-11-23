@@ -110,10 +110,17 @@ type desktopInput struct {
 	Ctrl, Alt, Shift, Meta bool
 	// Glide from the pointer's position instead of jumping to X, Y.
 	Smooth bool
+	// Wheel notches: positive scrolls down or right, as in the browser.
+	DeltaX, DeltaY int
 	// The browser raises its round after each failure it is told about.
 	// Input it sent before then still carries the old round and is dropped.
 	Round int
+	// Notches for one wheel record sent to the bridge.
+	repeat int
 }
+
+// The most wheel notches one input may carry.
+const maxWheelNotches = 100
 
 // Only these browser keys can become xdotool arguments. Literal text uses
 // xdotool type, separately from its command and key-sequence parsers.
@@ -182,7 +189,7 @@ set -eu
 window=$(xdotool search --onlyvisible --class '^x?freerdp$')
 case "$window" in ''|*[!0-9]*) exit 1 ;; esac
 case "$1" in
-click|move|drag-down|drag-move|drag-up)
+click|move|drag-down|drag-move|drag-up|wheel)
 	geometry=$(xdotool getwindowgeometry --shell "$window")
 	case "
 $geometry
@@ -194,7 +201,7 @@ HEIGHT=$6
 		*) exit 42 ;;
 	esac
 	x=$2 y=$3 path=
-	if [ "$7" = 1 ]; then
+	if [ "$7" = 1 ] && [ "$1" != wheel ]; then
 		left=0 top=0 fromx= fromy=
 		while IFS='=' read -r name value; do
 			case "$value" in ''|*[!0-9-]*) continue ;; esac
@@ -234,6 +241,7 @@ EOF
 	drag-down) set -- mousedown 1 ;;
 	move|drag-move) set -- ;;
 	drag-up) set -- mouseup 1 ;;
+	wheel) set -- click --repeat "$7" --delay 8 "$4" ;;
 	esac
 	exec xdotool $path mousemove --window "$window" "$x" "$y" "$@"
 	;;
@@ -300,6 +308,9 @@ func (p *inputWorker) send(ctx context.Context, input desktopInput) error {
 		if input.Smooth && input.Action != "drag-move" && input.Action != "drag-up" {
 			args[6] = "1"
 		}
+	case "wheel":
+		// Buttons 4 to 7 scroll up, down, left and right.
+		args = [7]string{input.Action, strconv.Itoa(*input.X), strconv.Itoa(*input.Y), strconv.Itoa(input.Button), strconv.Itoa(input.Width), strconv.Itoa(input.Height), strconv.Itoa(input.repeat)}
 	case "key":
 		args[1] = input.chord()
 	case "text":
@@ -328,6 +339,24 @@ func (p *inputWorker) send(ctx context.Context, input desktopInput) error {
 	}
 }
 
+// Scrolls the bridge's window: one xdotool record per axis.
+func (c *desktopControl) bridgeWheel(ctx context.Context, input desktopInput) error {
+	for _, axis := range []struct{ notches, back, forward int }{{input.DeltaY, 4, 5}, {input.DeltaX, 6, 7}} {
+		if axis.notches == 0 {
+			continue
+		}
+		record := input
+		record.Button, record.repeat = axis.forward, axis.notches
+		if axis.notches < 0 {
+			record.Button, record.repeat = axis.back, -axis.notches
+		}
+		if err := c.worker.send(ctx, record); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Every input connection shares the desktop's one pointer and keyboard.
 type desktopControl struct {
 	feed  *videoFeed
@@ -354,6 +383,10 @@ func (c *desktopControl) release() {
 	if c.lease != nil {
 		c.lease.Stop()
 		c.lease = nil
+	}
+	if c.feed.direct != nil {
+		c.feed.direct.release()
+		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -385,6 +418,13 @@ func (input desktopInput) problem() string {
 	case "move":
 		if input.X == nil || input.Y == nil || *input.X < 0 || *input.Y < 0 || *input.X >= input.Width || *input.Y >= input.Height {
 			return "Pointer is outside the frame."
+		}
+	case "wheel":
+		if input.X == nil || input.Y == nil || *input.X < 0 || *input.Y < 0 || *input.X >= input.Width || *input.Y >= input.Height {
+			return "Scrolling is outside the frame."
+		}
+		if input.DeltaX == 0 && input.DeltaY == 0 || max(input.DeltaX, -input.DeltaX, input.DeltaY, -input.DeltaY) > maxWheelNotches {
+			return "Invalid scroll."
 		}
 	case "click", "drag-down", "drag-move", "drag-up":
 		if input.Button < 1 || input.Button > 3 || input.X == nil || input.Y == nil ||
@@ -461,7 +501,15 @@ func (c *desktopControl) apply(parent context.Context, input desktopInput) strin
 	deadline, _ := ctx.Deadline()
 	work, done := context.WithDeadline(context.WithoutCancel(parent), deadline)
 	defer done()
-	err := c.worker.send(work, input)
+	var err error
+	switch {
+	case v.direct != nil:
+		err = v.direct.apply(work, input)
+	case input.Action == "wheel":
+		err = c.bridgeWheel(work, input)
+	default:
+		err = c.worker.send(work, input)
+	}
 	if drag {
 		switch {
 		case err != nil:
@@ -503,8 +551,16 @@ func sameOrigin(r *http.Request) bool {
 
 // Starts the RDP connection again. Needs the control token, sent in a header
 // that a page on another site cannot set without the server's consent.
+// Reports whether a request carries the control token in its header. The
+// viewer page sends it; so do wincontrol commands, which send no Origin. A
+// page on another site cannot set the header without the server's consent.
+func (c *desktopControl) authorized(r *http.Request) bool {
+	return (sameOrigin(r) || r.Header.Get("Origin") == "") &&
+		subtle.ConstantTimeCompare([]byte(r.Header.Get("X-WinControl-Control")), []byte(c.token)) == 1
+}
+
 func (c *desktopControl) reconnect(w http.ResponseWriter, r *http.Request) {
-	if !sameOrigin(r) || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-WinControl-Control")), []byte(c.token)) != 1 {
+	if !c.authorized(r) {
 		http.Error(w, "Open your control link to reconnect.", http.StatusForbidden)
 		return
 	}
@@ -528,8 +584,14 @@ func (c *desktopControl) reconnect(w http.ResponseWriter, r *http.Request) {
 	// half started.
 	ctx, cancel := context.WithTimeout(c.feed.ctx, 45*time.Second)
 	defer cancel()
-	log.Printf("RDP: connecting to %s as %s", config.host, config.user)
-	if err := c.feed.bridge.reconnectRDP(ctx, config, r.URL.Query().Get("trust") == "new"); err != nil {
+	trust := r.URL.Query().Get("trust") == "new"
+	if c.feed.direct != nil {
+		err = c.feed.direct.reconnect(ctx, trust)
+	} else {
+		log.Printf("RDP: connecting to %s as %s", config.host, config.user)
+		err = c.feed.bridge.reconnectRDP(ctx, config, trust)
+	}
+	if err != nil {
 		log.Printf("RDP reconnect: %v", err)
 		if errors.Is(err, errCertificateChanged) {
 			w.Header().Set("X-WinControl-Certificate", "changed")
@@ -537,7 +599,9 @@ func (c *desktopControl) reconnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	log.Printf("RDP: connected to %s", config.host)
+	if c.feed.direct == nil {
+		log.Printf("RDP: connected to %s", config.host)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -604,6 +668,29 @@ func (c *desktopControl) serve(w http.ResponseWriter, r *http.Request) {
 					*last, merged = next.input, true
 				case next.input.Action == "text" && last.Action == "text" && len(last.Text)+len(next.input.Text) <= 8192:
 					last.Text, merged = last.Text+next.input.Text, true
+				case next.input.Action == "wheel" && last.Action == "move":
+					// The wheel moves the pointer to its own point first, so a
+					// waiting move is superseded. Join the wheel before it when
+					// the sum stays valid.
+					merged = true
+					if n > 1 {
+						if prev := &waiting[n-2]; prev.problem == "" && prev.input.Round == next.input.Round && prev.input.Action == "wheel" {
+							dx, dy := prev.input.DeltaX+next.input.DeltaX, prev.input.DeltaY+next.input.DeltaY
+							if (dx != 0 || dy != 0) && max(dx, -dx, dy, -dy) <= maxWheelNotches {
+								prev.input = next.input
+								prev.input.DeltaX, prev.input.DeltaY = dx, dy
+								waiting = waiting[:n-1]
+								break
+							}
+						}
+					}
+					*last = next.input
+				case next.input.Action == "wheel" && last.Action == "wheel" &&
+					(last.DeltaX+next.input.DeltaX != 0 || last.DeltaY+next.input.DeltaY != 0) &&
+					max(last.DeltaX+next.input.DeltaX, -last.DeltaX-next.input.DeltaX, last.DeltaY+next.input.DeltaY, -last.DeltaY-next.input.DeltaY) <= maxWheelNotches:
+					dx, dy := last.DeltaX+next.input.DeltaX, last.DeltaY+next.input.DeltaY
+					*last, merged = next.input, true
+					last.DeltaX, last.DeltaY = dx, dy
 				}
 			}
 			if !merged {

@@ -6,10 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -113,7 +113,7 @@ func (v *videoFeed) gpuVideo(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			defer v.workers.Done()
 			err := v.encodeGPU(ctx, g)
-			if ctx.Err() == nil && err != nil {
+			if ctx.Err() == nil && err != nil && !errors.Is(err, errNotConnected) && !errors.Is(err, errDesktopResized) {
 				log.Printf("GPU capture: %v", err)
 			}
 			cancel()
@@ -246,22 +246,45 @@ func (v *videoFeed) fellBehind(id string) {
 // frame. Unless the stream is full video, only frames that differ from the
 // last one sent are encoded, plus four a second while the desktop is still.
 func (v *videoFeed) encodeGPU(ctx context.Context, g *gpuStream) error {
-	b := v.bridge
-	probe, stop := context.WithTimeout(ctx, v.timeout)
-	defer stop()
-	host, err := b.hostDisplay(probe)
-	if err != nil {
-		return err
-	}
-	if !host {
-		return fmt.Errorf("%w: bridge X display is not on the host", errNoHardwareVideo)
-	}
-	if err := b.connect(probe); err != nil {
-		return err
-	}
-	width, height, err := b.dimensions(probe)
-	if err != nil {
-		return err
+	var width, height int
+	var input []string
+	var feed func(context.Context, io.Writer) error
+	// Reports whether the desktop is still there, at the same size.
+	var present func() bool
+	if v.direct != nil {
+		var ok bool
+		if width, height, ok = v.direct.size(); !ok {
+			return errNotConnected
+		}
+		input = rawVideoInput(width, height, v.fps)
+		feed = func(ctx context.Context, out io.Writer) error {
+			// Every frame, at an even rate: the filters below time their
+			// keyframes and still frames by it.
+			return v.direct.feed(ctx, out, width, height, v.fps, true)
+		}
+		present = func() bool {
+			w, h, ok := v.direct.size()
+			return ok && w == width && h == height
+		}
+	} else {
+		b := v.bridge
+		probe, stop := context.WithTimeout(ctx, v.timeout)
+		defer stop()
+		host, err := b.hostDisplay(probe)
+		if err != nil {
+			return err
+		}
+		if !host {
+			return fmt.Errorf("%w: bridge X display is not on the host", errNoHardwareVideo)
+		}
+		if err := b.connect(probe); err != nil {
+			return err
+		}
+		if width, height, err = b.dimensions(probe); err != nil {
+			return err
+		}
+		input = []string{"-f", "x11grab", "-framerate", strconv.Itoa(v.fps), "-window_id", b.window, "-i", b.display}
+		present = func() bool { return b.present(ctx) }
 	}
 	if width%2 != 0 || height%2 != 0 {
 		return fmt.Errorf("%w: H.264 requires even dimensions, the desktop is %dx%d", errNoHardwareVideo, width, height)
@@ -298,10 +321,11 @@ func (v *videoFeed) encodeGPU(ctx context.Context, g *gpuStream) error {
 	} else if !g.full {
 		filters = append(filters, "hwupload,"+convert)
 	}
+	var err error
 	for i, filter := range filters {
 		var sent bool
-		sent, err = v.runEncoder(ctx, g, b, width, height, filter, keyframes)
-		if sent || ctx.Err() != nil || errors.Is(err, errNoHardwareVideo) || !b.present(ctx) {
+		sent, err = v.runEncoder(ctx, g, input, feed, width, height, filter, keyframes)
+		if sent || ctx.Err() != nil || errors.Is(err, errNoHardwareVideo) || !present() {
 			return err
 		}
 		if i+1 < len(filters) {
@@ -314,21 +338,19 @@ func (v *videoFeed) encodeGPU(ctx context.Context, g *gpuStream) error {
 
 // Runs one FFmpeg encoder until it ends. sent reports whether it produced
 // any frame.
-func (v *videoFeed) runEncoder(ctx context.Context, g *gpuStream, b bridge, width, height int, filter string, keyframes int) (sent bool, err error) {
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "fatal",
-		"-vaapi_device", renderNode, "-f", "x11grab", "-framerate", strconv.Itoa(v.fps), "-window_id", b.window, "-i", b.display,
-		"-vf", filter, "-fps_mode", "passthrough",
+func (v *videoFeed) runEncoder(ctx context.Context, g *gpuStream, input []string, feed func(context.Context, io.Writer) error, width, height int, filter string, keyframes int) (sent bool, err error) {
+	args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "fatal", "-vaapi_device", renderNode}, input...)
+	pipe, stop, err := startFFmpeg(ctx, append(args, "-vf", filter, "-fps_mode", "passthrough",
 		"-c:v", "h264_vaapi", "-profile:v", "constrained_baseline", "-bf", "0", "-g", strconv.Itoa(keyframes), "-qp", "23", "-async_depth", "1",
-		"-flush_packets", "1", "-f", "flv", "pipe:1")
-	cmd.Stderr = os.Stderr
-	pipe, err := cmd.StdoutPipe()
+		"-flush_packets", "1", "-f", "flv", "pipe:1"), feed)
 	if err != nil {
-		return false, err
-	}
-	if err = cmd.Start(); err != nil {
 		return false, fmt.Errorf("%w: %v", errNoHardwareVideo, err)
 	}
-	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	defer func() {
+		if fed := stop(); fed != nil && feedExplains(err, fed) {
+			err = fed
+		}
+	}()
 	out := bufio.NewReaderSize(pipe, 64<<10)
 	err = flvHeader(out)
 	var sequence uint32
