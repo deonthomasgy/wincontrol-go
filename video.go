@@ -28,8 +28,9 @@ var viewer []byte
 
 // Each reader holds at most one pending frame. A slow reader skips frames.
 type videoFeed struct {
-	gpu       map[bool]*gpuStream // by gpuStream.full
-	fullVideo bool                // the mode for viewers that do not ask for one
+	gpu       map[bool]*gpuStream  // by gpuStream.full
+	behind    map[string]time.Time // stream ids dropped from hardware video for falling behind, and when
+	fullVideo bool                 // the mode for viewers that do not ask for one
 	ctx       context.Context
 	bridge    bridge
 	fps       int
@@ -362,7 +363,8 @@ func cameraLoop(ctx context.Context, b bridge, setting, url string, fps int) {
 						}
 					}
 				}()
-				args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "fatal"}, input...)
+				// Errors are logged: they say why a device refused the feed.
+				args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "error"}, input...)
 				cmd := exec.CommandContext(run, "ffmpeg", append(args, "-vf", filter, "-c:v", "rawvideo", "-threads", "1", "-r", rate, "-f", "v4l2", device)...)
 				cmd.Stderr = os.Stderr
 				log.Printf("feeding webcam %s (%s)", device, source)
@@ -443,7 +445,7 @@ func serveVideo(ctx context.Context, b bridge, timeout time.Duration, args []str
 	url := "http://" + net.JoinHostPort(ip.String(), strconv.Itoa(endpoint.Port))
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	feed := &videoFeed{ctx: ctx, bridge: b, fps: *fps, timeout: timeout, gpu: make(map[bool]*gpuStream), fullVideo: *video == "full", readers: make(map[chan []byte]struct{}), streams: make(map[string]*streamStats)}
+	feed := &videoFeed{ctx: ctx, bridge: b, fps: *fps, timeout: timeout, gpu: make(map[bool]*gpuStream), behind: make(map[string]time.Time), fullVideo: *video == "full", readers: make(map[chan []byte]struct{}), streams: make(map[string]*streamStats)}
 	token, err := b.controlToken(strconv.Itoa(endpoint.Port), true)
 	if err != nil {
 		return fmt.Errorf("initialize browser control: %w", err)

@@ -29,15 +29,18 @@ type gpuStream struct {
 	// Full video sends every captured frame and a keyframe each second.
 	// Otherwise only changed frames are sent, with a keyframe every ten
 	// seconds of sent video.
-	full    bool
-	cancel  context.CancelFunc
-	viewers map[chan []byte]bool
+	full   bool
+	cancel context.CancelFunc
+	// Each viewer's queue and the stream id it gave, if any.
+	viewers map[chan []byte]string
 	init    []byte
 	// Fragments from the newest keyframe on. A viewer that joins receives
 	// them first and so starts with the current picture. Nil until the first
 	// keyframe, and between an oversized group and the next keyframe.
 	recent     [][]byte
 	recentSize int
+	// The current group was too large to keep, so a viewer cannot join it.
+	oversized bool
 	// Reply for viewers that received no video: 501 sends the browser to the
 	// JPEG viewer, 503 asks it to try hardware video again.
 	status int
@@ -81,10 +84,30 @@ func (v *videoFeed) gpuVideo(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Hardware video unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	id := r.URL.Query().Get("stream")
+	if len(id) != 32 {
+		id = ""
+	}
+	if _, slow := v.behind[id]; slow {
+		// This viewer's link is slower than the video. The JPEG viewer skips
+		// frames, so it stays current.
+		delete(v.behind, id)
+		v.mu.Unlock()
+		http.Error(w, "This connection is too slow for hardware video", http.StatusNotImplemented)
+		return
+	}
 	g := v.gpu[full]
+	if g != nil && g.oversized {
+		// Video that starts between keyframes cannot be decoded, and the next
+		// keyframe may be minutes away. Start a new encoder; the old one's
+		// viewers reconnect and join it. With full video the next keyframe is
+		// at most a second away, so the viewer waits for it instead.
+		g.cancel()
+		g = nil
+	}
 	if g == nil {
 		ctx, cancel := context.WithCancel(v.ctx)
-		g = &gpuStream{full: full, cancel: cancel, viewers: make(map[chan []byte]bool), status: http.StatusServiceUnavailable}
+		g = &gpuStream{full: full, cancel: cancel, viewers: make(map[chan []byte]string), status: http.StatusServiceUnavailable}
 		v.gpu[full] = g
 		v.workers.Add(1)
 		go func() {
@@ -109,7 +132,7 @@ func (v *videoFeed) gpuVideo(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	ch := make(chan []byte, 1+len(g.recent)+viewerBacklog)
-	g.viewers[ch] = true
+	g.viewers[ch] = id
 	if g.init != nil {
 		ch <- g.init
 		for _, fragment := range g.recent {
@@ -200,10 +223,22 @@ func (v *videoFeed) gpuVideo(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// Notes that a viewer could not keep up with hardware video. Requires v.mu.
+func (v *videoFeed) fellBehind(id string) {
+	now := time.Now()
+	for other, since := range v.behind {
+		// A viewer reconnects within a second. One that never did is gone.
+		if now.Sub(since) > time.Minute {
+			delete(v.behind, other)
+		}
+	}
+	v.behind[id] = now
+}
+
 // Captures the RDP window from the host X display, encodes it on the GPU, and
 // publishes fragmented MP4: one initialization segment, then one fragment per
 // frame. Unless the stream is full video, only frames that differ from the
-// last one sent are encoded, plus one a second while the desktop is still.
+// last one sent are encoded, plus four a second while the desktop is still.
 func (v *videoFeed) encodeGPU(ctx context.Context, g *gpuStream) error {
 	b := v.bridge
 	probe, stop := context.WithTimeout(ctx, v.timeout)
@@ -246,12 +281,14 @@ func (v *videoFeed) encodeGPU(ctx context.Context, g *gpuStream) error {
 	if !g.full && v.fps > 1 {
 		// Without Vulkan, compare on the CPU. mpdecimate with zero
 		// thresholds drops a frame only when every 8x8 block it compares
-		// matches the last frame it passed, and passes one frame a second.
+		// matches the last frame it passed. It also passes four frames a
+		// second, because a browser can fail to show a lone frame until the
+		// next one arrives.
 		// It skips the first 8 columns and any remainder of its 4-pixel
 		// grid, so the frame is padded to bring every desktop pixel into a
 		// compared block.
 		filters = append(filters, fmt.Sprintf("pad=ceil((iw+8)/4)*4:ceil(ih/4)*4:8:0,format=gbrp,mpdecimate=hi=0:lo=0:frac=0:max=%d,crop=%d:%d:8:0,format=bgr0,hwupload,",
-			v.fps-1, width, height)+convert)
+			max(1, v.fps/4-1), width, height)+convert)
 	} else if !g.full {
 		filters = append(filters, "hwupload,"+convert)
 	}
@@ -324,22 +361,30 @@ func (v *videoFeed) runEncoder(ctx context.Context, g *gpuStream, b bridge, widt
 		} else {
 			v.lastFrame = time.Now()
 			if key {
-				g.recent, g.recentSize = nil, 0
+				g.recent, g.recentSize, g.oversized = nil, 0, false
 			}
 			if key || g.recent != nil {
 				g.recent = append(g.recent, packet)
 				g.recentSize += len(packet)
 			}
 			if g.recentSize > 64<<20 {
-				g.recent, g.recentSize = nil, 0
+				g.recent, g.recentSize, g.oversized = nil, 0, !g.full
 			}
 		}
-		for c := range g.viewers {
+		for c, id := range g.viewers {
 			select {
 			case c <- packet:
 			default:
+				// This viewer is viewerBacklog frames behind. End its
+				// response now, without sending what it has queued, and
+				// refuse its next request for hardware video.
+				if id != "" {
+					v.fellBehind(id)
+				}
 				delete(g.viewers, c)
 				close(c)
+				for range c {
+				}
 			}
 		}
 		v.mu.Unlock()

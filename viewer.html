@@ -95,6 +95,10 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
   <span class="rule" aria-hidden="true"></span>
   <span id="mode-hint"></span>
   <div id="view-only"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><b>View only</b><span>Open your control link to use the keyboard and mouse</span></div>
+  <div id="mouse" class="segments" role="group" aria-label="Mouse" hidden>
+    <button type="button" id="follow" title="While on, the desktop's pointer follows yours as it moves over the picture, without a click"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v4"/></svg>Capture mouse</button>
+    <button type="button" id="glide" title="While on, the desktop's pointer glides to a new place like a hand moving a mouse, instead of jumping there"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 18c7 0 6-12 13-12h5M18 3l3 3-3 3"/></svg>Smooth mouse</button>
+  </div>
   <div id="mode" class="segments" role="group" aria-label="Input mode" hidden>
     <button type="button" id="view"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>View</button>
     <button type="button" id="control"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3l14 7-6 2-2 6z"/></svg>Control</button>
@@ -201,7 +205,7 @@ async function showDesktop(canvas) {
 }
 // Hardware video is fragmented MP4 with one frame per fragment, played through
 // Media Source Extensions, which also work on plain-HTTP LAN addresses. The
-// server sends a frame when the desktop changes and once a second otherwise,
+// server sends a frame when the desktop changes and a few a second otherwise,
 // so playback runs out of video after each frame and resumes with the next.
 // Resolves to 'played', 'retry' (the desktop or server is away), 'failed'
 // (video arrived and none was shown), or 'unsupported'.
@@ -236,6 +240,7 @@ async function playHardwareVideo(canvas, mime) {
   let lastPaint = performance.now()
   let callback
   let painted = false
+  let sought = false
   const watchdog = setInterval(() => {
     if (!document.hidden && performance.now() - lastPaint > 6000) controller.abort()
     if (document.hidden) lastPaint = performance.now()
@@ -297,12 +302,18 @@ async function playHardwareVideo(canvas, mime) {
       const ranges = buffer.buffered
       if (!ranges.length) continue
       const start = ranges.start(0), end = ranges.end(ranges.length - 1)
-      // Stay close to the newest frame: play slightly faster to absorb a
-      // short delay, and jump over a longer one, such as the frames a new
-      // viewer receives to build the current picture.
+      // Stay close to the newest frame. Jump over the frames a new viewer
+      // receives to build the current picture, and over a long delay. A
+      // jump decodes from the last keyframe, up to ten seconds of video, so
+      // one is never started while another runs, and after the first a
+      // delay under five seconds is played through quickly instead.
       const delay = end - video.currentTime
-      if (delay < 0 || delay > 0.5) video.currentTime = Math.max(ranges.start(ranges.length - 1), end - 0.05)
-      else video.playbackRate = delay > 0.15 ? 1.2 : 1
+      if (!video.seeking) {
+        if (delay < 0 || delay > 5 || (delay > 0.5 && !sought)) {
+          sought = true
+          video.currentTime = Math.max(ranges.start(ranges.length - 1), end - 0.05)
+        } else video.playbackRate = delay > 0.5 ? 4 : delay > 0.15 ? 1.2 : 1
+      }
       // Removal extends to the next keyframe. Keyframes are at most ten
       // seconds of video apart, so this never reaches the frames in use.
       if (end - start > 60) {
@@ -310,8 +321,15 @@ async function playHardwareVideo(canvas, mime) {
         await next(buffer, 'updateend')
       }
     }
-  } catch { /* startDesktop retries or falls back to the JPEG viewer. */ }
-  finally {
+  } catch (error) {
+    // startDesktop retries or falls back to the JPEG viewer. A browser that
+    // ran out of room holds too much video between keyframes: ask for full
+    // video, whose keyframes come every second, until the page is reloaded.
+    if (error?.name === 'QuotaExceededError' && videoChoice !== 'full') {
+      videoChoice = 'full'
+      switching = true
+    }
+  } finally {
     controller.abort()
     clearInterval(watchdog)
     clearTimeout(settle)
@@ -536,10 +554,30 @@ let stale = false
 const view = document.querySelector('#view')
 const hint = document.querySelector('#mode-hint')
 const sharp = new Intl.DateTimeFormat(undefined, {timeStyle:'medium'})
+// Two mouse options, each kept for this browser. Capture sends this pointer's
+// position as it moves over the desktop. Smooth asks the desktop to glide its
+// pointer to a new place.
+const follow = document.querySelector('#follow')
+const glide = document.querySelector('#glide')
+let following = false
+let gliding = false
+try {
+  following = localStorage.getItem('follow') === '1'
+  gliding = localStorage.getItem('glide') === '1'
+} catch { /* Both start off. */ }
+function keep(name, on) {
+  try { localStorage.setItem(name, on ? '1' : '0') } catch { /* The choice lasts for this page. */ }
+  showMode()
+}
+follow.onclick = () => keep('follow', following = !following)
+glide.onclick = () => keep('glide', gliding = !gliding)
 function showMode() {
   const sending = enabled && !stale
   document.querySelector('#mode').hidden = !token
   document.querySelector('#view-only').hidden = Boolean(token)
+  document.querySelector('#mouse').hidden = !token
+  follow.setAttribute('aria-pressed', String(following))
+  glide.setAttribute('aria-pressed', String(gliding))
   control.setAttribute('aria-pressed', String(enabled))
   view.setAttribute('aria-pressed', String(!enabled))
   hint.textContent = !token ? '' : !enabled ? 'Input released' : stale ? 'Input paused' : 'Click the desktop to type'
@@ -567,7 +605,15 @@ function setStale(value) {
 function enable(value) {
   enabled = value
   if (value) connect()
-  else stopInput()
+  else {
+    stopInput()
+    // Closing the socket discards the input still waiting on the server.
+    if (socket) {
+      const ws = socket
+      socket = null
+      ws.close()
+    }
+  }
   feedback.textContent = ''
   showMode()
 }
@@ -597,7 +643,11 @@ function fail(message) {
 function connect() {
   if (socket || !token) return
   const ws = socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/input')
-  ws.onopen = () => { ws.send(JSON.stringify({token})); drain() }
+  ws.onopen = () => {
+    ws.send(JSON.stringify({token}))
+    if (feedback.textContent === 'Desktop input is disconnected.') feedback.textContent = ''
+    drain()
+  }
   ws.onmessage = event => {
     let reply
     try { reply = JSON.parse(event.data) } catch { return }
@@ -625,11 +675,12 @@ function drain() {
 }
 function enqueue(input) {
   if (!enabled || stale) return
-  feedback.textContent = ''
+  // Moving the pointer leaves a failure on screen; any other input clears it.
+  if (input.action !== 'move') feedback.textContent = ''
   // Inputs wait here only while the socket is connecting.
   const last = queue.at(-1)
   if (input.action === 'text' && last?.action === 'text' && last.round === round && last.text.length + input.text.length <= 1800) last.text += input.text
-  else if (input.action === 'drag-move' && last?.action === 'drag-move' && last.round === round) queue[queue.length - 1] = {...input, round}
+  else if ((input.action === 'drag-move' || input.action === 'move') && last?.action === input.action && last.round === round) queue[queue.length - 1] = {...input, round}
   else queue.push({...input, round})
   drain()
 }
@@ -652,10 +703,10 @@ function sendClick(event) {
   const point = inputPoint(event)
   if (!point) return
   keyboard.focus({preventScroll:true})
-  enqueue({action:'click', ...point, button:event.button + 1})
+  enqueue({action:'click', ...point, button:event.button + 1, ...(gliding && {smooth:true})})
 }
 function sendDrag(action, point) {
-  enqueue({action, ...point, button:1, pointer:drag.id})
+  enqueue({action, ...point, button:1, pointer:drag.id, ...(gliding && action === 'drag-down' && {smooth:true})})
 }
 function clearDrag() {
   clearInterval(drag.keepAlive)
@@ -682,8 +733,24 @@ screen.addEventListener('pointerdown', event => {
   drag = {id, pointer:event.pointerId, point, keepAlive:setInterval(() => sendDrag('drag-move', drag.point), 1000)}
   sendDrag('drag-down', point)
 })
+// With capture on, the desktop's pointer follows this one. One position per
+// animation frame is enough, and the server keeps only the newest.
+let hover = null
+function sendHover() {
+  const point = hover
+  hover = null
+  if (point && following && !drag) enqueue({action:'move', ...point, ...(gliding && {smooth:true})})
+}
 screen.addEventListener('pointermove', event => {
-  if (!drag || event.pointerId !== drag.pointer) return
+  if (!drag) {
+    if (!following || !enabled || stale || event.pointerType !== 'mouse' || event.buttons) return
+    const point = inputPoint(event)
+    if (!point) return
+    if (!hover) requestAnimationFrame(sendHover)
+    hover = point
+    return
+  }
+  if (event.pointerId !== drag.pointer) return
   if (!(event.buttons & 1)) return cancelDrag()
   const point = inputPoint(event, true)
   if (!point || point.width !== drag.point.width || point.height !== drag.point.height) return cancelDrag()
