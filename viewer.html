@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WinControl · RDP desktop</title>
+<style>
+* { box-sizing: border-box }
+html, body { margin: 0; height: 100%; background: #101316; color: #e6ebef; font: 15px/1.4 system-ui,sans-serif }
+body { display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns:minmax(0,1fr) }
+header { display:flex; align-items:center; gap:1rem; padding:.65rem 1rem; background:#1a2026; border-bottom:1px solid #35404a }
+h1 { font-size:1rem; font-weight:600; margin:0 }
+#stream-status { display:flex; flex-wrap:wrap; align-items:center; column-gap:.75rem; row-gap:.2rem; margin-right:auto; font-size:.85rem; color:#a7b5c2; font-variant-numeric:tabular-nums }
+#stream-status > * { white-space:nowrap }
+button { font:inherit; font-size:.85rem; color:inherit; border:1px solid #52616f; background:transparent; padding:.35rem .8rem; border-radius:.4rem; cursor:pointer }
+button:hover, button:focus-visible { background:#344250 }
+main { overflow:auto; min-width:0; min-height:0; background:#0c0e11 }
+#screen { display:block; width:auto; height:auto; max-width:none; max-height:none; user-select:none }
+#keyboard { position:fixed; top:0; left:0; opacity:0; width:1px; height:1px; padding:0; pointer-events:none; font-size:16px }
+dialog { max-width:min(30rem,85vw); color:inherit; background:#20282f; border:1px solid #52616f; padding:1.25rem }
+dialog::backdrop { background:#06080ac0 }
+#feedback:empty { display:none }
+#feedback { position:fixed; bottom:1rem; left:1rem; max-width:90vw; padding:.4rem .75rem; color:white; background:#37261e }
+@media (max-width:540px) { header { gap:.4rem; padding:.4rem; flex-wrap:wrap } }
+#capture { width:min(42rem,90vw); max-width:90vw; max-height:85vh; overflow:auto }
+#capture pre, #shot-summary { white-space:pre-wrap; overflow-wrap:anywhere }
+#capture a { color:#a7ceff }
+#capture details { margin:.75rem 0 }
+</style>
+<header><h1>RDP desktop</h1><div id="stream-status">
+  <span id="status" role="status">Connecting…</span>
+  <span id="fps" title="Frames sent in the last second. An idle desktop refreshes once per second.">— FPS</span>
+  <span>Last sent <time id="last-sent">—</time></span>
+</div><button type="button" id="shot">Screenshot</button><span id="view-only" title="Open a private control link to use the keyboard and mouse">View only</span><button type="button" id="control" hidden>Enable input</button><button type="button" id="full">Full screen</button></header>
+<main><img id="screen" alt="Windows remote desktop" draggable="false"></main>
+<textarea id="keyboard" aria-label="Type on the Windows desktop" tabindex="-1" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+<div id="feedback" role="alert"></div>
+<dialog id="capture" aria-labelledby="capture-title">
+  <h1 id="capture-title">Screenshot description</h1>
+  <p id="shot-summary" role="status"></p>
+  <details id="shot-words" hidden><summary>Recognized text</summary><pre id="shot-transcript"></pre></details>
+  <div id="shot-result" hidden>
+    <p><a id="save-shot" download="wincontrol.jpg">Save JPG</a></p>
+    <details><summary>Mirage JSON</summary><pre id="shot-json"></pre></details>
+  </div>
+  <button type="button" id="close-shot">Close</button>
+</dialog>
+<script>
+let screen = document.querySelector('#screen')
+const status = document.querySelector('#status')
+const full = document.querySelector('#full')
+const fps = document.querySelector('#fps')
+const lastSent = document.querySelector('#last-sent')
+const streamID = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
+const clock = new Intl.DateTimeFormat(undefined, {hour:'2-digit', minute:'2-digit', second:'2-digit', fractionalSecondDigits:3})
+// Each browser frame has a four-byte big-endian JPEG length. Decode complete
+// frames immediately and keep only the newest one pending during a slow decode.
+async function showDesktop(canvas) {
+  const pixels = canvas.getContext('2d', {alpha:false})
+  while (true) {
+    const controller = new AbortController()
+    let pending = null
+    let painting = false
+    async function paint() {
+      painting = true
+      try {
+        while (pending && !controller.signal.aborted) {
+          const jpeg = new Blob([pending], {type:'image/jpeg'})
+          pending = null
+          const bitmap = await createImageBitmap(jpeg)
+          try {
+            if (controller.signal.aborted) return
+            if (canvas.width !== bitmap.width) canvas.width = bitmap.width
+            if (canvas.height !== bitmap.height) canvas.height = bitmap.height
+            pixels.drawImage(bitmap, 0, 0)
+          } finally { bitmap.close() }
+        }
+      } catch { controller.abort() }
+      finally { painting = false }
+    }
+    try {
+      const response = await fetch('/frames?stream=' + streamID, {signal:controller.signal})
+      if (!response.ok || !response.body) throw Error('Stream unavailable')
+      const reader = response.body.getReader()
+      let chunk = new Uint8Array(0)
+      async function fill(target) {
+        let offset = 0
+        while (offset < target.length) {
+          if (!chunk.length) {
+            const {value, done} = await reader.read()
+            if (done) throw Error('Stream ended')
+            chunk = value
+          }
+          const count = Math.min(chunk.length, target.length - offset)
+          target.set(chunk.subarray(0, count), offset)
+          chunk = chunk.subarray(count)
+          offset += count
+        }
+      }
+      const header = new Uint8Array(4)
+      const length = new DataView(header.buffer)
+      while (!controller.signal.aborted) {
+        await fill(header)
+        const size = length.getUint32(0)
+        if (!size || size > 64 * 1024 * 1024) throw Error('Invalid frame size')
+        const frame = new Uint8Array(size)
+        await fill(frame)
+        pending = frame
+        if (!painting) void paint()
+      }
+    } catch { /* Reconnect after capture or network interruptions. */ }
+    finally { controller.abort() }
+    await new Promise(resolve => setTimeout(resolve, 500))
+  }
+}
+if (window.ReadableStream && window.createImageBitmap) {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 0
+  canvas.id = screen.id
+  canvas.setAttribute('role', 'img')
+  canvas.setAttribute('aria-label', screen.alt)
+  screen.replaceWith(canvas)
+  screen = canvas
+  void showDesktop(canvas)
+} else {
+  const url = '/stream.mjpeg?stream=' + streamID
+  screen.onerror = () => setTimeout(() => { screen.src = url + '&t=' + Date.now() }, 1500)
+  screen.src = url
+}
+full.hidden = !document.fullscreenEnabled
+full.onclick = async () => {
+  if (document.fullscreenElement) await document.exitFullscreen()
+  else await document.documentElement.requestFullscreen()
+}
+document.addEventListener('fullscreenchange', () => {
+  full.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'
+})
+async function updateStatus() {
+  try {
+    const response = await fetch('/status?stream=' + streamID)
+    if (!response.ok) throw Error('Stream status unavailable')
+    const state = await response.json()
+    status.textContent = state.live ? 'Live' : 'Waiting for desktop…'
+    fps.textContent = state.fps + ' FPS'
+    if (state.lastSent) {
+      lastSent.dateTime = state.lastSent
+      lastSent.textContent = clock.format(new Date(state.lastSent))
+    }
+  } catch {
+    status.textContent = 'Disconnected'
+    fps.textContent = '— FPS'
+  }
+  setTimeout(updateStatus, 1000)
+}
+updateStatus()
+const capture = document.querySelector('#capture')
+const shot = document.querySelector('#shot')
+const shotSummary = document.querySelector('#shot-summary')
+const shotResult = document.querySelector('#shot-result')
+const saveShot = document.querySelector('#save-shot')
+const shotWords = document.querySelector('#shot-words')
+function describeScene(details) {
+  const scene = details.scene || {}
+  const sentences = []
+  if (typeof scene === 'string') sentences.push(scene)
+  else if (scene.description) sentences.push(scene.description)
+  else {
+    const setting = scene.setting || scene.style
+    if (setting) sentences.push('Mirage identifies the scene as “' + setting + '”.')
+  }
+  if (scene.background) sentences.push('The background is ' + scene.background + '.')
+  const names = [...new Set((details.objects || []).map(object => object.name).filter(Boolean))]
+  if (names.length) sentences.push('Detected objects include ' + names.join(', ') + '.')
+  return sentences.join(' ')
+}
+document.querySelector('#close-shot').onclick = () => capture.close()
+shot.onclick = async () => {
+  shot.disabled = true
+  shotResult.hidden = true
+  shotWords.hidden = true
+  shotWords.open = false
+  saveShot.removeAttribute('href')
+  shotSummary.textContent = 'Capturing and describing the desktop…'
+  capture.showModal()
+  try {
+    const response = await fetch('/screenshot', {method:'POST', headers:{'X-WinControl-Screenshot':'1'}})
+    if (!response.ok) throw Error((await response.text()).trim())
+    const {jpeg, details, ocrText, error} = await response.json()
+    saveShot.href = 'data:image/jpeg;base64,' + jpeg
+    saveShot.download = 'wincontrol-' + new Date().toISOString().replaceAll(':','-') + '.jpg'
+    const json = document.querySelector('#shot-json')
+    json.textContent = details ? JSON.stringify(details,null,2) : ''
+    json.parentElement.hidden = !details
+    const words = ocrText || (details?.text || []).map(line => line.string).filter(Boolean).join('\n')
+    document.querySelector('#shot-transcript').textContent = words
+    shotWords.hidden = !words
+    shotWords.open = Boolean(ocrText)
+    const description = details ? describeScene(details) : ''
+    if (description) shotSummary.textContent = description
+    else if (words) shotSummary.textContent = (error ? error + ' Local OCR' : 'Mirage') + ' read “' + words.split('\n').slice(0, 3).join(' · ') + '”.'
+    else shotSummary.textContent = error || 'Mirage found no identifiable scene or text.'
+    shotResult.hidden = false
+  } catch (error) { shotSummary.textContent = error.message }
+  finally { shot.disabled = false }
+}
+const keyboard = document.querySelector('#keyboard')
+const feedback = document.querySelector('#feedback')
+const control = document.querySelector('#control')
+let token = localStorage.getItem('control') || sessionStorage.getItem('control') || ''
+if (token) localStorage.setItem('control', token)
+sessionStorage.removeItem('control')
+let enabled = false
+let queue = []
+let sending = false
+let drag = null
+function enable(value) {
+  if (!value) cancelDrag()
+  enabled = value
+  control.hidden = !token
+  document.querySelector('#view-only').hidden = Boolean(token)
+  control.textContent = value ? 'Release input' : 'Enable input'
+  control.setAttribute('aria-pressed', String(value))
+  screen.title = value ? 'Click the desktop to type' : ''
+  feedback.textContent = ''
+  if (!value) { queue = queue.filter(input => input.action === 'drag-cancel'); keyboard.blur() }
+}
+function acceptFragment(hash) {
+  const candidate = new URLSearchParams(hash.slice(1)).get('control')
+  if (!candidate || !/^[a-f0-9]{64}$/.test(candidate)) return false
+  token = candidate
+  localStorage.setItem('control', token)
+  enable(true)
+  return true
+}
+function readLink() {
+  if (acceptFragment(location.hash)) history.replaceState(null, '', location.pathname + location.search)
+}
+enable(Boolean(token))
+readLink()
+window.addEventListener('hashchange', readLink)
+control.onclick = () => enable(!enabled)
+
+async function drain() {
+  if (sending) return
+  sending = true
+  try {
+    while (queue.length && (enabled || queue[0].action === 'drag-cancel')) {
+      const input = queue.shift()
+      const response = await fetch('/input', {
+        method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + token},
+        body:JSON.stringify(input), keepalive:input.action === 'drag-cancel'
+      })
+      if (!response.ok) {
+        if (response.status === 403) {
+          localStorage.removeItem('control')
+          token = ''
+          enable(false)
+        }
+        throw Error((await response.text()).trim() || 'Desktop input failed.')
+      }
+    }
+  } catch (error) {
+    queue = []
+    cancelDrag()
+    keyboard.blur()
+    feedback.textContent = error.message
+  } finally { sending = false; if (queue.length) drain() }
+}
+function enqueue(input) {
+  if (!enabled) return
+  feedback.textContent = ''
+  const last = queue.at(-1)
+  if (input.action === 'text' && last?.action === 'text' && last.text.length + input.text.length <= 1800) last.text += input.text
+  else if (input.action === 'drag-move' && last?.action === 'drag-move') queue[queue.length - 1] = input
+  else queue.push(input)
+  drain()
+}
+
+function inputPoint(event, clamp = false) {
+  const frame = screen.getBoundingClientRect()
+  const width = screen.naturalWidth ?? screen.width, height = screen.naturalHeight ?? screen.height
+  let x = Math.floor(event.clientX - frame.left)
+  let y = Math.floor(event.clientY - frame.top)
+  if (!width || !height) return null
+  if (clamp) {
+    x = Math.max(0, Math.min(width - 1, x))
+    y = Math.max(0, Math.min(height - 1, y))
+  } else if (x < 0 || x >= width || y < 0 || y >= height) return null
+  return {x, y, width, height}
+}
+function sendClick(event) {
+  if (!enabled || event.button < 0 || event.button > 2) return
+  const point = inputPoint(event)
+  if (!point) return
+  keyboard.focus({preventScroll:true})
+  enqueue({action:'click', ...point, button:event.button + 1})
+}
+function sendDrag(action, point) {
+  enqueue({action, ...point, button:1, pointer:drag.id})
+}
+function clearDrag() {
+  clearInterval(drag.keepAlive)
+  drag = null
+}
+function cancelDrag() {
+  if (!drag) return
+  const id = drag.id
+  clearDrag()
+  queue = queue.filter(input => input.pointer !== id)
+  // Serialize cancellation behind the last in-flight input so a late
+  // button-down cannot land after its release.
+  queue.push({action:'drag-cancel', pointer:id})
+  drain()
+}
+screen.addEventListener('pointerdown', event => {
+  if (!enabled || event.pointerType !== 'mouse' || drag) return
+  if (event.button !== 0) return sendClick(event)
+  const point = inputPoint(event)
+  if (!point) return
+  event.preventDefault()
+  screen.setPointerCapture(event.pointerId)
+  keyboard.focus({preventScroll:true})
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
+  drag = {id, pointer:event.pointerId, point, keepAlive:setInterval(() => sendDrag('drag-move', drag.point), 1000)}
+  sendDrag('drag-down', point)
+})
+screen.addEventListener('pointermove', event => {
+  if (!drag || event.pointerId !== drag.pointer) return
+  if (!(event.buttons & 1)) return cancelDrag()
+  const point = inputPoint(event, true)
+  if (!point || point.width !== drag.point.width || point.height !== drag.point.height) return cancelDrag()
+  drag.point = point
+  sendDrag('drag-move', point)
+})
+screen.addEventListener('pointerup', event => {
+  if (event.pointerType !== 'mouse') return sendClick(event)
+  if (!drag || event.pointerId !== drag.pointer || event.button !== 0) return
+  const point = inputPoint(event, true)
+  if (!point || point.width !== drag.point.width || point.height !== drag.point.height) return cancelDrag()
+  sendDrag('drag-up', point)
+  clearDrag()
+})
+screen.addEventListener('lostpointercapture', event => {
+  if (drag?.pointer === event.pointerId) cancelDrag()
+})
+window.addEventListener('blur', cancelDrag)
+window.addEventListener('pagehide', cancelDrag)
+screen.addEventListener('contextmenu', event => { if (enabled) event.preventDefault() })
+screen.addEventListener('mousedown', event => { if (enabled) event.preventDefault() })
+const keys = new Set(['Enter','Tab','Escape','Backspace','Delete','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown','Insert','CapsLock'])
+keyboard.addEventListener('keydown', event => {
+  if (!enabled || event.isComposing || event.key === 'Process' || event.getModifierState('AltGraph')) return
+  const shortcut = event.ctrlKey || event.altKey || event.metaKey
+  if (event.key.toLowerCase() === 'v' && (event.ctrlKey || event.metaKey) && !event.altKey) return
+  if (!(keys.has(event.key) || /^F([1-9]|1[0-9]|2[0-4])$/.test(event.key) || (shortcut && event.key.length === 1))) return
+  event.preventDefault()
+  enqueue({action:'key', key:event.key, ctrl:event.ctrlKey, alt:event.altKey, shift:event.shiftKey, meta:event.metaKey})
+})
+function sendTypedText() {
+  // Split on Unicode scalar boundaries, including long pastes.
+  const chars = Array.from(keyboard.value)
+  keyboard.value = ''
+  for (let i = 0; i < chars.length; i += 1000) enqueue({action:'text', text:chars.slice(i,i+1000).join('')})
+}
+keyboard.addEventListener('input', event => { if (!event.isComposing) sendTypedText() })
+keyboard.addEventListener('compositionend', sendTypedText)
+</script>
+</html>
