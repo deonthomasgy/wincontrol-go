@@ -45,10 +45,10 @@ Use `wincontrol --help` for the command reference. Set `--container` or `--displ
 
 ## Live desktop and virtual webcam
 
-Run `wincontrol stream` to serve the desktop at `http://HOST:8765/` and attach a Linux virtual webcam when it becomes available. The default listener is `0.0.0.0:8765`. Anyone who can reach the port can view the desktop. The viewer supports full screen. Video applications can also read the Motion JPEG feed at `/stream.mjpeg`.
+Run `wincontrol stream` to serve the desktop at `http://HOST:8765/` and attach a Linux virtual webcam when it becomes available. The default listener is `0.0.0.0:8765`. Anyone who can reach the port can view the desktop. The viewer supports full screen. Video applications can also read the Motion JPEG feed at `/stream.mjpeg` or the H.264 feed at `/desktop.mp4`.
 
 ```sh
-wincontrol stream --listen 0.0.0.0:8765 --fps 60
+wincontrol stream --listen 0.0.0.0:8765 --fps 60 --video diff
 ```
 
 On this Linux host, create the camera for the current boot with the installed v4l2loopback driver:
@@ -61,13 +61,41 @@ The running streamer detects the device by its card label and starts feeding it 
 
 If a newly created loopback camera advertises 30 FPS to webcam applications, run `v4l2-ctl -d /dev/video10 --set-parm 60` after the streamer attaches. Use the same rate as the stream.
 
-Use `--device /dev/videoN` to select an existing loopback device, or `--device off` for the viewer alone. Use `--listen 127.0.0.1:8765` for a local-only viewer. The stream runs until interrupted. Capture starts when a viewer or webcam subscribes and stops after the last reader disconnects.
+Use `--device /dev/videoN` to select an existing loopback device, or `--device off` for the viewer alone. Use `--listen 127.0.0.1:8765` for a local-only viewer. The stream runs until interrupted. Browser capture starts when a viewer connects and stops after the last one disconnects. The webcam feed runs while its device exists.
 
-Host FFmpeg provides the webcam output and captures the FreeRDP window on a host-network bridge. For a bridge with an isolated X display, wincontrol captures JPEGs inside the container using ImageMagick. All readers share the same capture. The default target is 60 FPS. Set `--fps` to any integer from 1 to 60 to adjust it. The browser receives changed frames immediately and refreshes once a second when idle. The FPS counter reports frames sent to that viewer in the last second. The virtual webcam and the Motion JPEG endpoint receive the continuous feed.
+The default target is 60 FPS. Set `--fps` to any integer from 1 to 60 to adjust it. The FPS counter reports frames sent to that viewer in the last second.
+
+### GPU video
+
+On a host-network bridge, host FFmpeg captures the FreeRDP window from the bridge's X display and uses the GPU through VAAPI on `/dev/dri/renderD128`:
+
+- The browser viewer plays H.264 encoded by the GPU. All browser viewers share one encoder, and a viewer that joins later starts with the current picture.
+- The webcam receives NV12 frames converted on the GPU.
+
+Browser video has two modes. The **Video** button in the viewer switches between them for that browser, and `--video diff|full` sets the mode for viewers that have not chosen:
+
+- `diff` (the default, shown as **changes only**) sends a frame only when the desktop changed. Keyframes, which carry the full image, come every ten seconds of sent video. The GPU compares each captured frame with the one before it, through the Vulkan `scdet_vulkan` filter, so the comparison costs little CPU. Its measure misses a change smaller than about eight inverted pixels, so a frame is also sent four times a second; such a change shows within a quarter of a second, and an idle desktop costs about 6 kbit/s. If FFmpeg or the GPU driver lacks that filter, frames are compared exactly on the CPU instead, which uses about a fifth of a core more while a browser is watching and sends one frame a second when idle.
+- `full` (shown as **every frame**) sends every captured frame and a full image each second. It needs no comparison, so it uses slightly less CPU, and it costs 0.6 to 1 Mbit/s even when the desktop is idle.
+
+Viewers in the same mode share one encoder. `/desktop.mp4?video=full` and `/desktop.mp4?video=diff` select a mode directly.
+
+The user running the streamer needs access to the render node, usually through the `render` group, and an FFmpeg build with `h264_vaapi`. Check the encoder with:
+
+```sh
+ffmpeg -vaapi_device /dev/dri/renderD128 -f lavfi -i testsrc=size=1280x720 -frames:v 30 -vf format=nv12,hwupload -c:v h264_vaapi -f null -
+```
+
+Without a working GPU path, WinControl falls back to software and logs the reason:
+
+- The browser viewer shows JPEG frames encoded on the CPU when the host has no VAAPI H.264 encoder, the desktop has an odd width or height, or the browser cannot play H.264 through Media Source Extensions. JPEG viewers receive changed frames immediately and refresh once a second when idle.
+- The webcam converts frames on the CPU when VAAPI is unavailable. The webcam log line names the active path.
+- For a bridge with an isolated X display, wincontrol captures JPEGs inside the container using ImageMagick, and the webcam reads the Motion JPEG feed.
+
+`/stream.mjpeg` always uses CPU JPEG encoding, and its readers share one capture. The webcam format is NV12 on every path. Before the GPU path, it was YUYV; an application that kept the camera open across the upgrade needs to reopen it. A webcam that fell back to a software path returns to GPU conversion within a minute of the GPU working again.
 
 ## Browser input
 
-The viewer renders one desktop pixel per CSS pixel. Smaller windows scroll to reveal the rest of the desktop. Full screen keeps the same dimensions.
+The viewer scales the desktop to fill the window and keeps its shape. **100%** shows one desktop pixel per CSS pixel, and smaller windows then scroll to reveal the rest of the desktop; **Fit** returns to the scaled view. The browser remembers the choice.
 
 To control the desktop, run this on the WinControl host, using the viewer address you open in your browser:
 
@@ -75,13 +103,13 @@ To control the desktop, run this on the WinControl host, using the viewer addres
 wincontrol control-link http://192.168.97.190:8765
 ```
 
-Open the private link once. The browser remembers access for that viewer address. Click the desktop to focus the remote keyboard, then type. Hold the left mouse button and drag to draw a selection box or move an item. Left, middle, and right clicks, navigation keys, modifier shortcuts, and pasting text are supported. **Release input** returns the tab to viewing. The base viewer URL opens in viewing mode in browsers that have not opened the private link.
+Open the private link once. The browser remembers access for that viewer address. Click the desktop to focus the remote keyboard, then type. Hold the left mouse button and drag to draw a selection box or move an item. Left, middle, and right clicks, navigation keys, modifier shortcuts, and pasting text are supported. An amber outline marks a desktop that is receiving your input. **View** returns the tab to viewing and **Control** resumes input. When video stops arriving, the viewer dims the last frame and holds input until the picture is live again. The base viewer URL opens in viewing mode in browsers that have not opened the private link.
 
-The link grants input access to its holder. The service uses HTTP on the configured LAN listener. Use a trusted network or a protected tunnel. Input requests run in order, and clicks are rejected if the desktop dimensions have changed since the displayed frame.
+The link grants input access to its holder. The service uses HTTP on the configured LAN listener. Use a trusted network or a protected tunnel. Input travels over one WebSocket per viewer and runs in the order sent. Clicks are rejected if the desktop dimensions have changed since the displayed frame. After a failed input, the viewer shows the reason and the server discards whatever that viewer sent before it saw the failure. A viewer that disconnects during a drag releases the mouse button.
 
 ## Screenshot details
 
-Click **Screenshot** in the viewer to read Mirage’s scene description, detected objects, and recognized text. **Save JPG** downloads the frame Mirage analyzed. Expand **Mirage JSON** to see its structured output.
+Click **Screenshot** in the viewer to read Mirage’s scene description, detected objects, and recognized text. **Save JPG** downloads the frame Mirage analyzed and **Copy text** copies the recognized text. Expand **Mirage JSON** to see its structured output.
 
 For CLI captures, add `--details` before the positional arguments:
 

@@ -28,6 +28,8 @@ var viewer []byte
 
 // Each reader holds at most one pending frame. A slow reader skips frames.
 type videoFeed struct {
+	gpu       map[bool]*gpuStream // by gpuStream.full
+	fullVideo bool                // the mode for viewers that do not ask for one
 	ctx       context.Context
 	bridge    bridge
 	fps       int
@@ -78,11 +80,9 @@ func (v *videoFeed) publish(frame []byte) {
 }
 
 func (v *videoFeed) produce(ctx context.Context) {
-	// A host-network bridge shares its abstract X11 socket with the host.
 	probe, cancel := context.WithTimeout(ctx, v.timeout)
-	mode, _ := exec.CommandContext(probe, "docker", "inspect", "--format", "{{.HostConfig.NetworkMode}}", v.bridge.container).Output()
+	hostX, _ := v.bridge.hostDisplay(probe)
 	cancel()
-	hostX := strings.TrimSpace(string(mode)) == "host" && strings.HasPrefix(v.bridge.display, ":")
 	for ctx.Err() == nil {
 		b := v.bridge
 		probe, cancel := context.WithTimeout(ctx, v.timeout)
@@ -90,9 +90,12 @@ func (v *videoFeed) produce(ctx context.Context) {
 		cancel()
 		if err == nil {
 			if hostX {
-				err = v.grabX11(ctx, b)
-				if err != nil && ctx.Err() == nil {
-					log.Printf("X11 video capture ended (%v), switching to bridge capture", err)
+				var published bool
+				published, err = v.grabX11(ctx, b)
+				// Capture that ends because the window went away resumes on
+				// the host when the window returns.
+				if err != nil && ctx.Err() == nil && !published && b.present(ctx) {
+					log.Printf("X11 video capture failed (%v), switching to bridge capture", err)
 					hostX = false
 				}
 			} else {
@@ -108,7 +111,7 @@ func (v *videoFeed) produce(ctx context.Context) {
 	}
 }
 
-func (v *videoFeed) grabX11(parent context.Context, b bridge) error {
+func (v *videoFeed) grabX11(parent context.Context, b bridge) (published bool, err error) {
 	ctx, cancel := context.WithCancel(parent)
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "fatal",
 		"-f", "x11grab", "-framerate", strconv.Itoa(v.fps), "-window_id", b.window, "-i", b.display,
@@ -117,11 +120,11 @@ func (v *videoFeed) grabX11(parent context.Context, b bridge) error {
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()
-		return err
+		return false, err
 	}
 	if err := cmd.Start(); err != nil {
 		cancel()
-		return err
+		return false, err
 	}
 	defer func() {
 		cancel()
@@ -131,17 +134,18 @@ func (v *videoFeed) grabX11(parent context.Context, b bridge) error {
 	for {
 		part, err := reader.NextPart()
 		if err != nil {
-			return err
+			return published, err
 		}
 		const maxFrameSize = 64 << 20
 		frame, err := io.ReadAll(io.LimitReader(part, maxFrameSize+1))
 		if err != nil {
-			return err
+			return published, err
 		}
 		if len(frame) > maxFrameSize {
-			return errors.New("video frame exceeds 64 MiB")
+			return published, errors.New("video frame exceeds 64 MiB")
 		}
 		v.publish(frame)
+		published = true
 	}
 }
 
@@ -204,9 +208,7 @@ func (v *videoFeed) status(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(result)
 }
 
-func (v *videoFeed) stream(w http.ResponseWriter, r *http.Request) {
-	frames, unsubscribe := v.subscribe()
-	defer unsubscribe()
+func (v *videoFeed) trackStream(r *http.Request) (*streamStats, func()) {
 	var stats *streamStats
 	id := r.URL.Query().Get("stream")
 	if len(id) == 32 {
@@ -214,14 +216,22 @@ func (v *videoFeed) stream(w http.ResponseWriter, r *http.Request) {
 		v.mu.Lock()
 		v.streams[id] = stats
 		v.mu.Unlock()
-		defer func() {
+		return stats, func() {
 			v.mu.Lock()
 			defer v.mu.Unlock()
 			if v.streams[id] == stats {
 				delete(v.streams, id)
 			}
-		}()
+		}
 	}
+	return nil, func() {}
+}
+
+func (v *videoFeed) stream(w http.ResponseWriter, r *http.Request) {
+	frames, unsubscribe := v.subscribe()
+	defer unsubscribe()
+	stats, finish := v.trackStream(r)
+	defer finish()
 	browser := r.URL.Path == "/frames"
 	if browser {
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -297,19 +307,86 @@ func cameraDevice(setting string) string {
 	return ""
 }
 
-func cameraLoop(ctx context.Context, setting, url string, fps int) {
+// Reports whether FFmpeg can run this input and filter for one frame.
+func ffmpegWorks(ctx context.Context, input []string, filter string) bool {
+	probe, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "fatal"}, input...)
+	return exec.CommandContext(probe, "ffmpeg", append(args, "-vf", filter, "-frames:v", "1", "-f", "null", "-")...).Run() == nil
+}
+
+// A host-network bridge feeds the webcam straight from its X display and
+// converts the frames to NV12 on the GPU. Every path writes limited-range
+// NV12, so the camera keeps its format when the feed restarts on another path.
+func cameraLoop(ctx context.Context, b bridge, setting, url string, fps int) {
+	const (
+		gpuPath = iota
+		softwarePath
+		feedPath
+	)
+	const even = "pad=ceil(iw/2)*2:ceil(ih/2)*2,"
+	const gpuFilter = even + "hwupload,scale_vaapi=format=nv12:out_color_matrix=smpte170m:out_range=tv,hwmap=mode=read,format=nv12"
+	const softwareFilter = even + "format=nv12"
+	rate := strconv.Itoa(fps)
+	path := gpuPath
 	for ctx.Err() == nil {
-		device := cameraDevice(setting)
-		if device != "" {
-			rate := strconv.Itoa(fps)
-			cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
-				"-f", "mpjpeg", "-analyzeduration", "0", "-probesize", "32768", "-r", rate, "-i", url,
-				"-vf", "pad=ceil(iw/2)*2:ih", "-c:v", "rawvideo", "-threads", "1",
-				"-pix_fmt", "yuyv422", "-r", rate, "-f", "v4l2", device)
-			cmd.Stderr = os.Stderr
-			log.Printf("feeding webcam %s", device)
-			if err := cmd.Run(); err != nil && ctx.Err() == nil {
-				log.Printf("webcam %s: %v", device, err)
+		if device := cameraDevice(setting); device != "" {
+			probe, stop := context.WithTimeout(ctx, 5*time.Second)
+			host, err := b.hostDisplay(probe)
+			// While the RDP window is away, wait for it. The Motion JPEG feed
+			// would keep the webcam on software encoding after it returns.
+			ready := err == nil && (!host || b.connect(probe) == nil)
+			stop()
+			if ready {
+				grab := []string{"-f", "x11grab", "-framerate", rate, "-window_id", b.window, "-i", b.display}
+				gpuInput := append([]string{"-vaapi_device", renderNode}, grab...)
+				// JPEG is full range and stays so unless converted.
+				source, filter := "Motion JPEG feed", even+"scale=out_range=tv,format=nv12"
+				input := []string{"-f", "mpjpeg", "-analyzeduration", "0", "-probesize", "32768", "-r", rate, "-i", url}
+				switch {
+				case host && path == gpuPath:
+					source, input, filter = "X11 capture, GPU conversion", gpuInput, gpuFilter
+				case host && path == softwarePath:
+					source, input, filter = "X11 capture, software conversion", grab, softwareFilter
+				}
+				run, stopRun := context.WithCancel(ctx)
+				// A run on a lesser path has no natural end. Check the GPU
+				// path each minute and restart on it once it works.
+				restored, checked := false, make(chan struct{})
+				go func() {
+					defer close(checked)
+					for host && path != gpuPath && pause(run, time.Minute) == nil {
+						if ffmpegWorks(run, gpuInput, gpuFilter) {
+							restored = true
+							stopRun()
+						}
+					}
+				}()
+				args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "fatal"}, input...)
+				cmd := exec.CommandContext(run, "ffmpeg", append(args, "-vf", filter, "-c:v", "rawvideo", "-threads", "1", "-r", rate, "-f", "v4l2", device)...)
+				cmd.Stderr = os.Stderr
+				log.Printf("feeding webcam %s (%s)", device, source)
+				started := time.Now()
+				err := cmd.Run()
+				stopRun()
+				<-checked
+				if err != nil && ctx.Err() == nil && !restored {
+					log.Printf("webcam %s: %v", device, err)
+				}
+				quick := err != nil && time.Since(started) < 10*time.Second
+				if restored || !host || !quick || ctx.Err() != nil || !b.present(ctx) {
+					path = gpuPath
+				} else {
+					// The run failed at once with the window in place. The
+					// webcam device may be at fault, so step down only when
+					// the path itself fails without the device.
+					if path == gpuPath && !ffmpegWorks(ctx, gpuInput, gpuFilter) {
+						path = softwarePath
+					}
+					if path == softwarePath && !ffmpegWorks(ctx, grab, softwareFilter) {
+						path = feedPath
+					}
+				}
 			}
 		}
 		_ = pause(ctx, 2*time.Second)
@@ -321,11 +398,12 @@ func serveVideo(ctx context.Context, b bridge, timeout time.Duration, args []str
 	address := flags.String("listen", "0.0.0.0:8765", "viewer listen address")
 	device := flags.String("device", "auto", "webcam: auto, off, or a V4L2 loopback device path")
 	fps := flags.Int("fps", 60, "capture rate (1-60 frames per second)")
+	video := flags.String("video", "diff", "browser video unless a viewer chooses: diff sends changed frames only, full sends every frame with a full image each second")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || *fps < 1 || *fps > 60 {
-		return errors.New("usage: wincontrol stream [--listen HOST:PORT] [--device auto|off|/dev/videoN] [--fps 1..60]")
+	if flags.NArg() != 0 || *fps < 1 || *fps > 60 || (*video != "diff" && *video != "full") {
+		return errors.New("usage: wincontrol stream [--listen HOST:PORT] [--device auto|off|/dev/videoN] [--fps 1..60] [--video diff|full]")
 	}
 	if *device != "off" && *device != "auto" {
 		info, err := os.Stat(*device)
@@ -365,21 +443,22 @@ func serveVideo(ctx context.Context, b bridge, timeout time.Duration, args []str
 	url := "http://" + net.JoinHostPort(ip.String(), strconv.Itoa(endpoint.Port))
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	feed := &videoFeed{ctx: ctx, bridge: b, fps: *fps, timeout: timeout, readers: make(map[chan []byte]struct{}), streams: make(map[string]*streamStats)}
+	feed := &videoFeed{ctx: ctx, bridge: b, fps: *fps, timeout: timeout, gpu: make(map[bool]*gpuStream), fullVideo: *video == "full", readers: make(map[chan []byte]struct{}), streams: make(map[string]*streamStats)}
 	token, err := b.controlToken(strconv.Itoa(endpoint.Port), true)
 	if err != nil {
 		return fmt.Errorf("initialize browser control: %w", err)
 	}
 	mux := http.NewServeMux()
-	input, releaseDrag := feed.inputHandler(token)
-	defer releaseDrag()
-	mux.HandleFunc("POST /input", input)
+	control := &desktopControl{feed: feed, token: token, slot: make(chan struct{}, 1), worker: inputWorker{bridge: b}}
+	defer control.close()
+	mux.HandleFunc("GET /input", control.serve)
 	mux.HandleFunc("POST /screenshot", feed.screenshotHandler())
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(viewer)
 	})
 	mux.HandleFunc("GET /stream.mjpeg", feed.stream)
+	mux.HandleFunc("GET /desktop.mp4", feed.gpuVideo)
 	mux.HandleFunc("GET /frames", feed.stream)
 	mux.HandleFunc("GET /status", feed.status)
 	server := &http.Server{
@@ -392,7 +471,14 @@ func serveVideo(ctx context.Context, b bridge, timeout time.Duration, args []str
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
-			w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
+			// Some browsers do not let 'self' cover the input WebSocket.
+			sockets := ""
+			if !strings.ContainsFunc(r.Host, func(c rune) bool {
+				return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune(".-:[]", c))
+			}) && r.Host != "" {
+				sockets = " ws://" + r.Host + " wss://" + r.Host
+			}
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; media-src blob: 'self'; connect-src 'self'"+sockets+"; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
 			if endpoint.IP.IsLoopback() {
 				host, _, _ := net.SplitHostPort(r.Host)
 				if host != "localhost" && !net.ParseIP(host).IsLoopback() {
@@ -409,7 +495,7 @@ func serveVideo(ctx context.Context, b bridge, timeout time.Duration, args []str
 		camera.Add(1)
 		go func() {
 			defer camera.Done()
-			cameraLoop(ctx, *device, url+"/stream.mjpeg", *fps)
+			cameraLoop(ctx, b, *device, url+"/stream.mjpeg", *fps)
 		}()
 	}
 	stopped := make(chan struct{})

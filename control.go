@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -18,7 +19,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 // Store one credential per bridge, display, and port outside the served site.
@@ -102,6 +106,9 @@ type desktopInput struct {
 	Button                 int
 	Text, Key, Pointer     string
 	Ctrl, Alt, Shift, Meta bool
+	// The browser raises its round after each failure it is told about.
+	// Input it sent before then still carries the old round and is dropped.
+	Round int
 }
 
 // Only these browser keys can become xdotool arguments. Literal text uses
@@ -273,144 +280,268 @@ func (p *inputWorker) send(ctx context.Context, input desktopInput) error {
 	}
 }
 
-func (v *videoFeed) inputHandler(token string) (http.HandlerFunc, func()) {
-	slot := make(chan struct{}, 1)
-	worker := inputWorker{bridge: v.bridge}
+// Every input connection shares the desktop's one pointer and keyboard.
+type desktopControl struct {
+	feed  *videoFeed
+	token string
+	// Held while one input, or the release of a drag, runs. It guards the
+	// fields below.
+	slot   chan struct{}
+	worker inputWorker
 	// A drag owns the shared desktop button until release or lease expiry.
-	const dragLease = 4 * time.Second
-	var owner string
-	var lease *time.Timer
-	var deadline time.Time
-	release := func() {
-		if owner == "" {
-			return
+	owner    string
+	lease    *time.Timer
+	deadline time.Time
+}
+
+const dragLease = 4 * time.Second
+
+func (c *desktopControl) release() {
+	if c.owner == "" {
+		return
+	}
+	c.owner = ""
+	if c.lease != nil {
+		c.lease.Stop()
+		c.lease = nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, _ = c.feed.bridge.run(ctx, nil, "xdotool", "mouseup", "1")
+}
+
+func (c *desktopControl) expire() {
+	c.slot <- struct{}{}
+	defer func() { <-c.slot }()
+	if c.feed.ctx.Err() != nil || !time.Now().Before(c.deadline) {
+		c.release()
+	}
+}
+
+func (c *desktopControl) close() {
+	c.slot <- struct{}{}
+	defer func() { <-c.slot }()
+	c.release()
+	c.worker.close()
+}
+
+// Returns why the input cannot be sent, or "".
+func (input desktopInput) problem() string {
+	if strings.HasPrefix(input.Action, "drag-") && len(input.Pointer) != 32 {
+		return "Invalid drag identifier."
+	}
+	switch input.Action {
+	case "drag-cancel":
+	case "click", "drag-down", "drag-move", "drag-up":
+		if input.Button < 1 || input.Button > 3 || input.X == nil || input.Y == nil ||
+			*input.X < 0 || *input.Y < 0 || *input.X >= input.Width || *input.Y >= input.Height {
+			return "Click is outside the frame."
 		}
-		owner = ""
-		if lease != nil {
-			lease.Stop()
-			lease = nil
+	case "text":
+		if input.Text == "" || len(input.Text) > 8192 || strings.ContainsRune(input.Text, 0) {
+			return "Invalid text."
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	case "key":
+		if input.chord() == "" {
+			return "Unsupported key."
+		}
+	default:
+		return "Unknown input."
+	}
+	return ""
+}
+
+// Sends one valid input to the desktop. Returns the failure to show the
+// user, or "".
+func (c *desktopControl) apply(parent context.Context, input desktopInput) string {
+	v := c.feed
+	ctx, cancel := context.WithTimeout(parent, min(v.timeout, 10*time.Second))
+	defer cancel()
+	select {
+	case c.slot <- struct{}{}:
+		defer func() { <-c.slot }()
+	case <-ctx.Done():
+		return "Input timed out."
+	}
+	if v.ctx.Err() != nil {
+		return "The viewer is stopping."
+	}
+	drag := strings.HasPrefix(input.Action, "drag-")
+	if input.Action == "drag-cancel" {
+		if c.owner == input.Pointer {
+			c.release()
+		}
+		return ""
+	}
+	if c.owner != "" && (!drag || c.owner != input.Pointer || input.Action == "drag-down") {
+		return "A drag is already in progress."
+	}
+	if drag && input.Action != "drag-down" && c.owner == "" {
+		return "The drag has ended. Start a new one."
+	}
+	v.mu.Lock()
+	live := time.Since(v.lastFrame) < 3*time.Second && (len(v.readers) > 0 || len(v.gpu) > 0)
+	v.mu.Unlock()
+	if !live {
+		if drag {
+			c.release()
+		}
+		return "Waiting for live desktop."
+	}
+	if input.Action == "drag-down" {
+		c.owner = input.Pointer
+	}
+	err := c.worker.send(ctx, input)
+	if drag {
+		switch {
+		case err != nil:
+			c.release()
+		case input.Action == "drag-up":
+			c.owner = ""
+			if c.lease != nil {
+				c.lease.Stop()
+				c.lease = nil
+			}
+		default:
+			c.deadline = time.Now().Add(dragLease)
+			if c.lease != nil {
+				c.lease.Stop()
+			}
+			c.lease = time.AfterFunc(dragLease, c.expire)
+		}
+	}
+	if errors.Is(err, errDesktopResized) {
+		return "Desktop resized. Click the current frame."
+	}
+	if err != nil {
+		return "Desktop input failed. Check the RDP connection."
+	}
+	return ""
+}
+
+// Input arrives over one WebSocket per viewer. The first message carries the
+// control credential; each later message is one input. Inputs run in the
+// order sent, and only a failure is answered.
+func (c *desktopControl) serve(w http.ResponseWriter, r *http.Request) {
+	origin, err := url.Parse(r.Header.Get("Origin"))
+	if err != nil || origin.Host != r.Host || (origin.Scheme != "http" && origin.Scheme != "https") {
+		http.Error(w, "Open the viewer to send input.", http.StatusForbidden)
+		return
+	}
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+	ctx, cancel := context.WithCancel(c.feed.ctx)
+	defer cancel()
+	hello, stop := context.WithTimeout(ctx, 10*time.Second)
+	_, data, err := conn.Read(hello)
+	stop()
+	var credential struct{ Token string }
+	if err != nil || json.Unmarshal(data, &credential) != nil ||
+		subtle.ConstantTimeCompare([]byte(credential.Token), []byte(c.token)) != 1 {
+		conn.Close(4403, "Open your control link to send input.")
+		return
+	}
+
+	type queued struct {
+		input   desktopInput
+		problem string
+	}
+	var mu sync.Mutex
+	var waiting []queued
+	wake := make(chan struct{}, 1)
+	go func() {
 		defer cancel()
-		_, _ = v.bridge.run(ctx, nil, "xdotool", "mouseup", "1")
-	}
-	expire := func() {
-		slot <- struct{}{}
-		defer func() { <-slot }()
-		if v.ctx.Err() != nil || !time.Now().Before(deadline) {
-			release()
-		}
-	}
-	return func(w http.ResponseWriter, r *http.Request) {
-			origin, err := url.Parse(r.Header.Get("Origin"))
-			if err != nil || origin.Host != r.Host || (origin.Scheme != "http" && origin.Scheme != "https") ||
-				subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
-				http.Error(w, "Open your control link to send input.", http.StatusForbidden)
-				return
-			}
-			var input desktopInput
-			body := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768))
-			body.DisallowUnknownFields()
-			if body.Decode(&input) != nil || body.Decode(&struct{}{}) != io.EOF {
-				http.Error(w, "Invalid input.", http.StatusBadRequest)
-				return
-			}
-			drag := strings.HasPrefix(input.Action, "drag-")
-			if drag && len(input.Pointer) != 32 {
-				http.Error(w, "Invalid drag identifier.", http.StatusBadRequest)
-				return
-			}
-			switch input.Action {
-			case "drag-cancel":
-			case "click", "drag-down", "drag-move", "drag-up":
-				if input.Button < 1 || input.Button > 3 || input.X == nil || input.Y == nil ||
-					*input.X < 0 || *input.Y < 0 || *input.X >= input.Width || *input.Y >= input.Height {
-					http.Error(w, "Click is outside the frame.", http.StatusBadRequest)
-					return
-				}
-			case "text":
-				if input.Text == "" || len(input.Text) > 8192 || strings.ContainsRune(input.Text, 0) {
-					http.Error(w, "Invalid text.", http.StatusBadRequest)
-					return
-				}
-			case "key":
-				if input.chord() == "" {
-					http.Error(w, "Unsupported key.", http.StatusBadRequest)
-					return
-				}
-			default:
-				http.Error(w, "Unknown input.", http.StatusBadRequest)
-				return
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), min(v.timeout, 10*time.Second))
-			defer cancel()
-			select {
-			case slot <- struct{}{}:
-				defer func() { <-slot }()
-			case <-ctx.Done():
-				http.Error(w, "Input timed out.", http.StatusServiceUnavailable)
-				return
-			}
-			if input.Action == "drag-cancel" {
-				if owner == input.Pointer {
-					release()
-				}
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-			if owner != "" && (!drag || owner != input.Pointer || input.Action == "drag-down") {
-				http.Error(w, "A drag is already in progress.", http.StatusConflict)
-				return
-			}
-			if drag && input.Action != "drag-down" && owner == "" {
-				http.Error(w, "The drag has ended. Start a new one.", http.StatusConflict)
-				return
-			}
-			v.mu.Lock()
-			live := time.Since(v.lastFrame) < 3*time.Second && len(v.readers) > 0
-			v.mu.Unlock()
-			if !live {
-				if drag {
-					release()
-				}
-				http.Error(w, "Waiting for live desktop.", http.StatusConflict)
-				return
-			}
-			if input.Action == "drag-down" {
-				owner = input.Pointer
-			}
-			err = worker.send(ctx, input)
-			if drag {
-				switch {
-				case err != nil:
-					release()
-				case input.Action == "drag-up":
-					owner = ""
-					if lease != nil {
-						lease.Stop()
-						lease = nil
-					}
-				default:
-					deadline = time.Now().Add(dragLease)
-					if lease != nil {
-						lease.Stop()
-					}
-					lease = time.AfterFunc(dragLease, expire)
-				}
-			}
-			if errors.Is(err, errDesktopResized) {
-				http.Error(w, "Desktop resized. Click the current frame.", http.StatusConflict)
-				return
-			}
+		for {
+			_, data, err := conn.Read(ctx)
 			if err != nil {
-				http.Error(w, "Desktop input failed. Check the RDP connection.", http.StatusBadGateway)
 				return
 			}
-			w.WriteHeader(http.StatusNoContent)
-		}, func() {
-			slot <- struct{}{}
-			defer func() { <-slot }()
-			release()
-			worker.close()
+			var next queued
+			body := json.NewDecoder(bytes.NewReader(data))
+			body.DisallowUnknownFields()
+			if body.Decode(&next.input) != nil || body.Decode(&struct{}{}) != io.EOF {
+				next.problem = "Invalid input."
+			} else {
+				next.problem = next.input.problem()
+			}
+			mu.Lock()
+			merged := false
+			// The desktop can be slower than the pointer. Keep only the
+			// newest waiting position of a drag, and type waiting text at once.
+			if n := len(waiting); n > 0 && next.problem == "" && waiting[n-1].problem == "" && waiting[n-1].input.Round == next.input.Round {
+				last := &waiting[n-1].input
+				switch {
+				case next.input.Action == "drag-move" && last.Action == "drag-move" && last.Pointer == next.input.Pointer:
+					*last, merged = next.input, true
+				case next.input.Action == "text" && last.Action == "text" && len(last.Text)+len(next.input.Text) <= 8192:
+					last.Text, merged = last.Text+next.input.Text, true
+				}
+			}
+			if !merged {
+				waiting = append(waiting, next)
+			}
+			flooded := len(waiting) > 512
+			mu.Unlock()
+			if flooded {
+				conn.Close(websocket.StatusPolicyViolation, "Too much input is waiting.")
+				return
+			}
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
 		}
+	}()
+
+	stale := -1
+	held := ""
+	defer func() {
+		// A viewer that disconnects mid-drag lets go of the button.
+		if held != "" {
+			c.apply(context.Background(), desktopInput{Action: "drag-cancel", Pointer: held})
+		}
+	}()
+	for {
+		mu.Lock()
+		if len(waiting) == 0 {
+			mu.Unlock()
+			select {
+			case <-wake:
+				continue
+			case <-ctx.Done():
+				return
+			}
+		}
+		next := waiting[0]
+		waiting = waiting[1:]
+		mu.Unlock()
+		input := next.input
+		if input.Round <= stale && input.Action != "drag-cancel" {
+			continue
+		}
+		if next.problem == "" {
+			next.problem = c.apply(ctx, input)
+		}
+		switch {
+		case next.problem != "":
+			stale = input.Round
+			reply, _ := json.Marshal(struct {
+				Error string `json:"error"`
+				Round int    `json:"round"`
+			}{next.problem, input.Round})
+			write, stop := context.WithTimeout(ctx, 5*time.Second)
+			err := conn.Write(write, websocket.MessageText, reply)
+			stop()
+			if err != nil {
+				return
+			}
+		case input.Action == "drag-down":
+			held = input.Pointer
+		case input.Action == "drag-up" || input.Action == "drag-cancel":
+			held = ""
+		}
+	}
 }

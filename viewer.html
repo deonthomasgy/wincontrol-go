@@ -5,44 +5,131 @@
 <title>WinControl · RDP desktop</title>
 <style>
 * { box-sizing: border-box }
-html, body { margin: 0; height: 100%; background: #101316; color: #e6ebef; font: 15px/1.4 system-ui,sans-serif }
+[hidden] { display:none !important }
+html, body { margin: 0; height: 100%; background: #0b0d10; color: #e8ecf0; font: 14px/1.4 system-ui,sans-serif }
 body { display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns:minmax(0,1fr) }
-header { display:flex; align-items:center; gap:1rem; padding:.65rem 1rem; background:#1a2026; border-bottom:1px solid #35404a }
-h1 { font-size:1rem; font-weight:600; margin:0 }
-#stream-status { display:flex; flex-wrap:wrap; align-items:center; column-gap:.75rem; row-gap:.2rem; margin-right:auto; font-size:.85rem; color:#a7b5c2; font-variant-numeric:tabular-nums }
-#stream-status > * { white-space:nowrap }
-button { font:inherit; font-size:.85rem; color:inherit; border:1px solid #52616f; background:transparent; padding:.35rem .8rem; border-radius:.4rem; cursor:pointer }
-button:hover, button:focus-visible { background:#344250 }
-main { overflow:auto; min-width:0; min-height:0; background:#0c0e11 }
-#screen { display:block; width:auto; height:auto; max-width:none; max-height:none; user-select:none }
+svg { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+header { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; padding:.5rem 1rem; background:#15191e; border-bottom:1px solid #262d35 }
+#session, #tools { display:flex; flex-wrap:wrap; align-items:center }
+#session { gap:.4rem .9rem; margin-right:auto; min-height:40px }
+#tools { gap:.5rem }
+h1 { display:flex; align-items:center; gap:.6rem; margin:0; font-size:1rem; font-weight:600 }
+h1 svg { width:20px; height:20px; color:#9aa7b4 }
+#status { display:inline-flex; align-items:center; gap:.55rem; padding:.25rem .8rem .25rem .65rem; border-radius:99px; background:#1e262d; font-size:.93rem; font-weight:500; white-space:nowrap }
+#status::before { content:""; width:8px; height:8px; border-radius:50%; background:#6b7885 }
+#status[data-state=live]::before { background:#3dd68c }
+#status[data-state=waiting] { background:#2e2410; color:#ffd27a }
+#status[data-state=waiting]::before { background:none; border:2px solid #ffb224 }
+#metrics { display:flex; gap:.9rem; font:12px ui-monospace,monospace; color:#9aa7b4; font-variant-numeric:tabular-nums; white-space:nowrap }
+button, #save-shot { display:inline-flex; align-items:center; gap:.5rem; height:40px; padding:0 .9rem; font:inherit; font-weight:500; color:inherit; text-decoration:none; white-space:nowrap; border:1px solid #36414c; border-radius:8px; background:transparent; cursor:pointer }
+button:hover, button:focus-visible { background:#232c35 }
+button:disabled { opacity:.55; cursor:default }
+button.icon { width:40px; padding:0; justify-content:center }
+button.quiet { border-color:transparent; color:#c5ced6 }
+.segments { display:inline-flex; border:1px solid #36414c; border-radius:8px }
+.segments button { height:38px; border:0; border-radius:7px; color:#c5ced6 }
+.segments button[aria-pressed=true] { background:#2b343d; color:#fff }
+#mode #control[aria-pressed=true] { background:#ffb224; color:#1a1300; font-weight:600 }
+body[data-stale] #mode #control[aria-pressed=true] { background:#3a2f16; color:#ffd27a }
+.rule { width:1px; height:28px; margin:0 .25rem; background:#262d35 }
+#mode-hint { font-size:.93rem; color:#9aa7b4 }
+#mode-hint:empty { display:none }
+#view-only { display:inline-flex; align-items:center; gap:.25rem .65rem; min-height:40px; padding:.25rem .9rem; border:1px dashed #4a5763; border-radius:8px; color:#c5ced6 }
+#view-only b { font-weight:600; color:#e8ecf0 }
+#view-only span { font-size:.93rem; color:#9aa7b4 }
+main { position:relative; display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr); min-width:0; min-height:0 }
+#stage { display:flex; overflow:auto; padding:12px; min-width:0; min-height:0 }
+body[data-zoom=fit] #stage { overflow:hidden }
+#screen { display:block; flex:none; margin:auto; max-width:none; max-height:none; user-select:none; border-radius:3px; outline:2px solid transparent; outline-offset:2px; box-shadow:0 0 0 1px #2a323b, 0 24px 60px #0008 }
+#screen[width="0"] { visibility:hidden }
+body[data-input] #screen { outline-color:#ffb224 }
+body[data-stale] #screen { filter:grayscale(1) brightness(.35) }
+html:fullscreen #stage { padding:0 }
+html:fullscreen #screen { border-radius:0; outline-offset:-2px }
+#waiting { position:absolute; inset:0; margin:auto; width:min(420px,calc(100% - 2rem)); height:fit-content; padding:1.75rem; display:flex; flex-direction:column; align-items:center; gap:.75rem; text-align:center; background:#1a2027; border:1px solid #323c46; border-radius:12px; box-shadow:0 24px 60px #0009 }
+#waiting svg { width:32px; height:32px; color:#ffb224 }
+#waiting h2 { margin:0; font-size:1.25rem; font-weight:600 }
+#waiting p { margin:0; color:#b4bfca }
 #keyboard { position:fixed; top:0; left:0; opacity:0; width:1px; height:1px; padding:0; pointer-events:none; font-size:16px }
-dialog { max-width:min(30rem,85vw); color:inherit; background:#20282f; border:1px solid #52616f; padding:1.25rem }
-dialog::backdrop { background:#06080ac0 }
-#feedback:empty { display:none }
-#feedback { position:fixed; bottom:1rem; left:1rem; max-width:90vw; padding:.4rem .75rem; color:white; background:#37261e }
-@media (max-width:540px) { header { gap:.4rem; padding:.4rem; flex-wrap:wrap } }
-#capture { width:min(42rem,90vw); max-width:90vw; max-height:85vh; overflow:auto }
-#capture pre, #shot-summary { white-space:pre-wrap; overflow-wrap:anywhere }
-#capture a { color:#a7ceff }
-#capture details { margin:.75rem 0 }
+#toast { position:fixed; left:1rem; bottom:1rem; max-width:calc(100vw - 2rem); display:flex; align-items:center; gap:.65rem; padding:.75rem 1rem; background:#3a1f14; border:1px solid #8a4428; border-radius:8px; color:#ffe1d2; font-weight:500; box-shadow:0 12px 32px #0008 }
+#toast svg { color:#ff9a6b }
+#toast:has(#feedback:empty) { display:none }
+dialog { width:min(680px,calc(100vw - 2rem)); max-height:calc(100vh - 2rem); padding:0; color:inherit; background:#1a2027; border:1px solid #323c46; border-radius:12px; box-shadow:0 32px 80px #000a; overflow:hidden }
+dialog[open] { display:flex; flex-direction:column }
+dialog::backdrop { background:#06080ab0 }
+.dialog-head { display:flex; align-items:center; gap:.75rem; padding:.6rem .6rem .6rem 1.5rem; border-bottom:1px solid #2a323b }
+.dialog-head h2 { margin:0; font-size:1.15rem; font-weight:600 }
+#shot-time { margin-right:auto; font:12px ui-monospace,monospace; color:#9aa7b4 }
+.dialog-body { display:flex; flex-direction:column; gap:1.25rem; padding:1.5rem; overflow:auto }
+.shot-top { display:flex; flex-wrap:wrap; gap:1.25rem; align-items:flex-start }
+#shot-thumb { width:256px; max-width:100%; height:auto; border-radius:6px; box-shadow:0 0 0 1px #36414c }
+.shot-text { flex:1 1 260px; min-width:0; display:flex; flex-direction:column; gap:.6rem; align-items:flex-start }
+#shot-source { padding:.1rem .5rem; border-radius:4px; background:#232c35; color:#b4bfca; font-size:.86rem; font-weight:500 }
+#shot-summary { margin:0; font-size:1.07rem; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere }
+dialog details { border:1px solid #2a323b; border-radius:8px; background:#141a20 }
+dialog summary { padding:.75rem 1rem; font-weight:500; cursor:pointer }
+dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.6 ui-monospace,monospace; color:#c5ced6 }
+.dialog-foot { display:flex; flex-wrap:wrap; gap:.5rem; padding:1rem 1.5rem; border-top:1px solid #2a323b; background:#171d23 }
+#save-shot { background:#e8ecf0; border-color:#e8ecf0; color:#0b0d10; font-weight:600 }
+#done-shot { margin-left:auto }
+@media (max-width:900px) { #view-only span, #mode-hint, .rule { display:none } }
+@media (max-width:540px) { header { gap:.4rem; padding:.4rem } #metrics span:last-child { display:none } }
 </style>
-<header><h1>RDP desktop</h1><div id="stream-status">
+<header>
+<div id="session">
+  <h1><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>RDP desktop</h1>
   <span id="status" role="status">Connecting…</span>
-  <span id="fps" title="Frames sent in the last second. An idle desktop refreshes once per second.">— FPS</span>
-  <span>Last sent <time id="last-sent">—</time></span>
-</div><button type="button" id="shot">Screenshot</button><span id="view-only" title="Open a private control link to use the keyboard and mouse">View only</span><button type="button" id="control" hidden>Enable input</button><button type="button" id="full">Full screen</button></header>
-<main><img id="screen" alt="Windows remote desktop" draggable="false"></main>
-<textarea id="keyboard" aria-label="Type on the Windows desktop" tabindex="-1" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
-<div id="feedback" role="alert"></div>
-<dialog id="capture" aria-labelledby="capture-title">
-  <h1 id="capture-title">Screenshot description</h1>
-  <p id="shot-summary" role="status"></p>
-  <details id="shot-words" hidden><summary>Recognized text</summary><pre id="shot-transcript"></pre></details>
-  <div id="shot-result" hidden>
-    <p><a id="save-shot" download="wincontrol.jpg">Save JPG</a></p>
-    <details><summary>Mirage JSON</summary><pre id="shot-json"></pre></details>
+  <div id="metrics">
+    <span id="fps" title="Frames sent in the last second. An idle desktop refreshes once per second.">— fps</span>
+    <span>last frame <time id="last-sent">—</time></span>
   </div>
-  <button type="button" id="close-shot">Close</button>
+</div>
+<div id="tools">
+  <div class="segments" role="group" aria-label="Zoom">
+    <button type="button" id="zoom-fit" title="Scale the desktop to fill the window">Fit</button>
+    <button type="button" id="zoom-actual" title="One desktop pixel per screen pixel">100%</button>
+  </div>
+  <button type="button" id="video-mode" hidden title="Changes only sends a frame when the desktop changes and a few a second otherwise: the least bandwidth. Every frame sends all frames with a full image each second: more bandwidth, slightly less host CPU."></button>
+  <button type="button" id="shot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>Screenshot</button>
+  <button type="button" id="full" class="icon" aria-label="Full screen" title="Full screen"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></svg></button>
+  <span class="rule" aria-hidden="true"></span>
+  <span id="mode-hint"></span>
+  <div id="view-only"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><b>View only</b><span>Open your control link to use the keyboard and mouse</span></div>
+  <div id="mode" class="segments" role="group" aria-label="Input mode" hidden>
+    <button type="button" id="view"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>View</button>
+    <button type="button" id="control"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3l14 7-6 2-2 6z"/></svg>Control</button>
+  </div>
+</div>
+</header>
+<main>
+  <div id="stage"><img id="screen" alt="Windows remote desktop" draggable="false"></div>
+  <div id="waiting" hidden>
+    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-13.7 5.7M4 12a8 8 0 0 1 13.7-5.7"/><path d="M18 3v4h-4M6 21v-4h4"/></svg>
+    <h2 id="waiting-title"></h2>
+    <p id="waiting-text"></p>
+  </div>
+</main>
+<textarea id="keyboard" aria-label="Type on the Windows desktop" tabindex="-1" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+<div id="toast"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10.3 3.9L2.4 17.5a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg><span id="feedback" role="alert"></span></div>
+<dialog id="capture" aria-labelledby="capture-title">
+  <div class="dialog-head">
+    <h2 id="capture-title">Screenshot</h2>
+    <time id="shot-time"></time>
+    <button type="button" id="close-shot" class="icon quiet" aria-label="Close"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="dialog-body">
+    <div class="shot-top">
+      <canvas id="shot-thumb" role="img" aria-label="Captured screenshot" hidden></canvas>
+      <div class="shot-text"><span id="shot-source" hidden></span><p id="shot-summary" role="status"></p></div>
+    </div>
+    <details id="shot-words" hidden><summary>Recognized text</summary><pre id="shot-transcript"></pre></details>
+    <details id="shot-details" hidden><summary>Mirage JSON</summary><pre id="shot-json"></pre></details>
+  </div>
+  <div class="dialog-foot">
+    <a id="save-shot" download="wincontrol.jpg" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>Save JPG</a>
+    <button type="button" id="copy-shot" hidden>Copy text</button>
+    <button type="button" id="done-shot" class="quiet">Close</button>
+  </div>
 </dialog>
 <script>
 let screen = document.querySelector('#screen')
@@ -112,6 +199,150 @@ async function showDesktop(canvas) {
     await new Promise(resolve => setTimeout(resolve, 500))
   }
 }
+// Hardware video is fragmented MP4 with one frame per fragment, played through
+// Media Source Extensions, which also work on plain-HTTP LAN addresses. The
+// server sends a frame when the desktop changes and once a second otherwise,
+// so playback runs out of video after each frame and resumes with the next.
+// Resolves to 'played', 'retry' (the desktop or server is away), 'failed'
+// (video arrived and none was shown), or 'unsupported'.
+const videoMode = document.querySelector('#video-mode')
+let videoChoice = ''
+try { videoChoice = localStorage.getItem('video') || '' } catch { /* The server default applies. */ }
+if (videoChoice !== 'full' && videoChoice !== 'diff') videoChoice = ''
+let restartVideo = () => {}
+function showVideoMode(mode) {
+  videoMode.dataset.mode = mode
+  videoMode.textContent = mode === 'full' ? 'Video: every frame' : 'Video: changes only'
+  videoMode.hidden = !mode
+}
+videoMode.onclick = () => {
+  videoChoice = videoMode.dataset.mode === 'full' ? 'diff' : 'full'
+  try { localStorage.setItem('video', videoChoice) } catch { /* The choice lasts for this page. */ }
+  showVideoMode(videoChoice)
+  restartVideo()
+}
+async function playHardwareVideo(canvas, mime) {
+  let result = 'unsupported'
+  const controller = new AbortController()
+  let switching = false
+  restartVideo = () => { switching = true; controller.abort() }
+  const {signal} = controller
+  const source = new MediaSource()
+  const video = document.createElement('video')
+  video.muted = true
+  video.playsInline = true
+  const url = URL.createObjectURL(source)
+  const pixels = canvas.getContext('2d', {alpha:false})
+  let lastPaint = performance.now()
+  let callback
+  let painted = false
+  const watchdog = setInterval(() => {
+    if (!document.hidden && performance.now() - lastPaint > 6000) controller.abort()
+    if (document.hidden) lastPaint = performance.now()
+  }, 1000)
+  // Browsers slow this timer in a hidden tab. Start the count again when the
+  // tab is shown, before a late tick can mistake the pause for a stall.
+  document.addEventListener('visibilitychange', () => { lastPaint = performance.now() }, {signal})
+  const next = (target, event) => new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(Error('Video stopped'))
+    const abort = () => { target.removeEventListener(event, done); reject(Error('Video stopped')) }
+    const done = () => { signal.removeEventListener('abort', abort); resolve() }
+    target.addEventListener(event, done, {once:true})
+    signal.addEventListener('abort', abort, {once:true})
+  })
+  function show() {
+    if (!video.videoWidth || !video.videoHeight) return false
+    if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth
+    if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight
+    pixels.drawImage(video, 0, 0)
+    return true
+  }
+  function draw() {
+    if (show()) {
+      lastPaint = performance.now()
+      painted = true
+    }
+    callback = video.requestVideoFrameCallback(draw)
+  }
+  // Firefox can run the frame callback before the last frame of a burst is
+  // on screen, and then not again until the next frame arrives. Copy the
+  // video once more after the stream goes quiet.
+  let settle
+  function showWhenQuiet() {
+    clearTimeout(settle)
+    settle = setTimeout(() => { show(); settle = setTimeout(show, 120) }, 40)
+  }
+  try {
+    video.onerror = () => controller.abort()
+    const open = next(source, 'sourceopen')
+    video.src = url
+    await open
+    const buffer = source.addSourceBuffer(mime)
+    buffer.onerror = () => controller.abort()
+    result = 'retry'
+    const response = await fetch('/desktop.mp4?stream=' + streamID + (videoChoice ? '&video=' + videoChoice : ''), {signal})
+    if (response.status === 501) result = 'unsupported'
+    if (!response.ok) throw Error('Hardware video unavailable')
+    showVideoMode(response.headers.get('X-WinControl-Video') || '')
+    result = 'failed'
+    const reader = response.body.getReader()
+    callback = video.requestVideoFrameCallback(draw)
+    video.play().catch(() => controller.abort())
+    while (true) {
+      const {value, done} = await reader.read()
+      if (done) break
+      buffer.appendBuffer(value)
+      await next(buffer, 'updateend')
+      showWhenQuiet()
+      const ranges = buffer.buffered
+      if (!ranges.length) continue
+      const start = ranges.start(0), end = ranges.end(ranges.length - 1)
+      // Stay close to the newest frame: play slightly faster to absorb a
+      // short delay, and jump over a longer one, such as the frames a new
+      // viewer receives to build the current picture.
+      const delay = end - video.currentTime
+      if (delay < 0 || delay > 0.5) video.currentTime = Math.max(ranges.start(ranges.length - 1), end - 0.05)
+      else video.playbackRate = delay > 0.15 ? 1.2 : 1
+      // Removal extends to the next keyframe. Keyframes are at most ten
+      // seconds of video apart, so this never reaches the frames in use.
+      if (end - start > 60) {
+        buffer.remove(start, end - 30)
+        await next(buffer, 'updateend')
+      }
+    }
+  } catch { /* startDesktop retries or falls back to the JPEG viewer. */ }
+  finally {
+    controller.abort()
+    clearInterval(watchdog)
+    clearTimeout(settle)
+    if (callback !== undefined) video.cancelVideoFrameCallback(callback)
+    video.onerror = null
+    video.removeAttribute('src')
+    video.load()
+    URL.revokeObjectURL(url)
+  }
+  // Changing the video mode is not a failure to play.
+  return painted || switching ? 'played' : result
+}
+// The JPEG viewer encodes on the host CPU. Use it only when the server has no
+// hardware video for this desktop or the browser repeatedly fails to show it.
+async function startDesktop(canvas) {
+  const mime = 'video/mp4; codecs="avc1.42C02A"'
+  if (window.MediaSource?.isTypeSupported(mime) && HTMLVideoElement.prototype.requestVideoFrameCallback) {
+    let failures = 0
+    while (failures < 3) {
+      // A hidden tab cannot start or show video, so it proves nothing about
+      // the browser. Wait until the tab is visible.
+      while (document.hidden) await new Promise(resolve => document.addEventListener('visibilitychange', resolve, {once:true}))
+      const result = await playHardwareVideo(canvas, mime)
+      if (result === 'unsupported') break
+      failures = result === 'failed' && !document.hidden ? failures + 1 : 0
+      await new Promise(resolve => setTimeout(resolve, result === 'played' ? 300 : 1000))
+    }
+  }
+  videoMode.hidden = true
+  await showDesktop(canvas)
+}
 if (window.ReadableStream && window.createImageBitmap) {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 0
@@ -120,7 +351,7 @@ if (window.ReadableStream && window.createImageBitmap) {
   canvas.setAttribute('aria-label', screen.alt)
   screen.replaceWith(canvas)
   screen = canvas
-  void showDesktop(canvas)
+  void startDesktop(canvas)
 } else {
   const url = '/stream.mjpeg?stream=' + streamID
   screen.onerror = () => setTimeout(() => { screen.src = url + '&t=' + Date.now() }, 1500)
@@ -132,32 +363,82 @@ full.onclick = async () => {
   else await document.documentElement.requestFullscreen()
 }
 document.addEventListener('fullscreenchange', () => {
-  full.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'
+  full.title = document.fullscreenElement ? 'Exit full screen' : 'Full screen'
+  full.setAttribute('aria-label', full.title)
 })
+// Fit scales the desktop to the space under the toolbar, larger or smaller,
+// keeping its shape. 100% shows one desktop pixel per CSS pixel and scrolls.
+const stage = document.querySelector('#stage')
+const zoomFit = document.querySelector('#zoom-fit')
+const zoomActual = document.querySelector('#zoom-actual')
+let zoom = 'fit'
+try { if (localStorage.getItem('zoom') === 'actual') zoom = 'actual' } catch { /* Fit applies. */ }
+function layout() {
+  const width = screen.naturalWidth ?? screen.width, height = screen.naturalHeight ?? screen.height
+  let scale = 0
+  if (zoom === 'fit' && width && height) {
+    const box = getComputedStyle(stage)
+    const roomX = stage.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight)
+    const roomY = stage.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom)
+    scale = Math.min(roomX / width, roomY / height)
+  }
+  screen.style.width = scale > 0 ? Math.floor(width * scale) + 'px' : ''
+  screen.style.height = scale > 0 ? Math.floor(height * scale) + 'px' : ''
+}
+function setZoom(value) {
+  zoom = value
+  try { localStorage.setItem('zoom', zoom) } catch { /* The choice lasts for this page. */ }
+  document.body.dataset.zoom = zoom
+  zoomFit.setAttribute('aria-pressed', String(zoom === 'fit'))
+  zoomActual.setAttribute('aria-pressed', String(zoom !== 'fit'))
+  layout()
+}
+zoomFit.onclick = () => setZoom('fit')
+zoomActual.onclick = () => setZoom('actual')
+setZoom(zoom)
+if (window.ResizeObserver) new ResizeObserver(layout).observe(stage)
+else window.addEventListener('resize', layout)
+// A canvas reports a new desktop size through its width and height attributes.
+new MutationObserver(layout).observe(screen, {attributes:true, attributeFilter:['width', 'height']})
+screen.addEventListener('load', layout)
+// Two status checks in a row without video mark the picture as stale.
+let quiet = 0
+function showStream(live, text) {
+  status.textContent = text
+  status.dataset.state = live ? 'live' : 'waiting'
+  quiet = live ? 0 : quiet + 1
+  setStale(quiet >= 2)
+}
 async function updateStatus() {
   try {
     const response = await fetch('/status?stream=' + streamID)
     if (!response.ok) throw Error('Stream status unavailable')
     const state = await response.json()
-    status.textContent = state.live ? 'Live' : 'Waiting for desktop…'
-    fps.textContent = state.fps + ' FPS'
+    fps.textContent = state.fps + ' fps'
     if (state.lastSent) {
       lastSent.dateTime = state.lastSent
       lastSent.textContent = clock.format(new Date(state.lastSent))
     }
+    showStream(state.live, state.live ? 'Live' : 'Waiting for desktop…')
   } catch {
-    status.textContent = 'Disconnected'
-    fps.textContent = '— FPS'
+    fps.textContent = '— fps'
+    showStream(false, 'Disconnected')
   }
+  layout()
   setTimeout(updateStatus, 1000)
 }
 updateStatus()
 const capture = document.querySelector('#capture')
 const shot = document.querySelector('#shot')
 const shotSummary = document.querySelector('#shot-summary')
-const shotResult = document.querySelector('#shot-result')
 const saveShot = document.querySelector('#save-shot')
 const shotWords = document.querySelector('#shot-words')
+const shotTranscript = document.querySelector('#shot-transcript')
+const shotThumb = document.querySelector('#shot-thumb')
+const shotSource = document.querySelector('#shot-source')
+const shotDetails = document.querySelector('#shot-details')
+const shotTime = document.querySelector('#shot-time')
+const copyShot = document.querySelector('#copy-shot')
 function describeScene(details) {
   const scene = details.scene || {}
   const sentences = []
@@ -173,11 +454,38 @@ function describeScene(details) {
   return sentences.join(' ')
 }
 document.querySelector('#close-shot').onclick = () => capture.close()
+document.querySelector('#done-shot').onclick = () => capture.close()
+copyShot.onclick = async () => {
+  try {
+    // The Clipboard API needs HTTPS or localhost. On a LAN address, copy a
+    // selection of the recognized text instead.
+    if (navigator.clipboard) await navigator.clipboard.writeText(shotTranscript.textContent)
+    else {
+      shotWords.open = true
+      getSelection().selectAllChildren(shotTranscript)
+      if (!document.execCommand('copy')) throw Error('Copy refused')
+    }
+    copyShot.textContent = 'Copied'
+  } catch { copyShot.textContent = 'Copy failed' }
+  setTimeout(() => { copyShot.textContent = 'Copy text' }, 1500)
+}
+// The page's content policy admits images from this server only, so the
+// preview is drawn on a canvas.
+async function showThumbnail(jpeg) {
+  try {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(jpeg), c => c.charCodeAt(0))], {type:'image/jpeg'}))
+    shotThumb.width = 512
+    shotThumb.height = Math.round(512 * bitmap.height / bitmap.width)
+    shotThumb.getContext('2d').drawImage(bitmap, 0, 0, shotThumb.width, shotThumb.height)
+    bitmap.close()
+    shotThumb.hidden = false
+  } catch { /* The description stands without a preview. */ }
+}
 shot.onclick = async () => {
   shot.disabled = true
-  shotResult.hidden = true
-  shotWords.hidden = true
+  for (const part of [shotWords, shotDetails, shotThumb, shotSource, saveShot, copyShot]) part.hidden = true
   shotWords.open = false
+  shotTime.textContent = ''
   saveShot.removeAttribute('href')
   shotSummary.textContent = 'Capturing and describing the desktop…'
   capture.showModal()
@@ -185,20 +493,26 @@ shot.onclick = async () => {
     const response = await fetch('/screenshot', {method:'POST', headers:{'X-WinControl-Screenshot':'1'}})
     if (!response.ok) throw Error((await response.text()).trim())
     const {jpeg, details, ocrText, error} = await response.json()
+    const taken = new Date()
+    shotTime.textContent = taken.toLocaleTimeString()
     saveShot.href = 'data:image/jpeg;base64,' + jpeg
-    saveShot.download = 'wincontrol-' + new Date().toISOString().replaceAll(':','-') + '.jpg'
-    const json = document.querySelector('#shot-json')
-    json.textContent = details ? JSON.stringify(details,null,2) : ''
-    json.parentElement.hidden = !details
+    saveShot.download = 'wincontrol-' + taken.toISOString().replaceAll(':','-') + '.jpg'
+    saveShot.hidden = false
+    void showThumbnail(jpeg)
+    document.querySelector('#shot-json').textContent = details ? JSON.stringify(details,null,2) : ''
+    shotDetails.hidden = !details
     const words = ocrText || (details?.text || []).map(line => line.string).filter(Boolean).join('\n')
-    document.querySelector('#shot-transcript').textContent = words
-    shotWords.hidden = !words
+    shotTranscript.textContent = words
+    shotWords.hidden = copyShot.hidden = !words
     shotWords.open = Boolean(ocrText)
     const description = details ? describeScene(details) : ''
     if (description) shotSummary.textContent = description
     else if (words) shotSummary.textContent = (error ? error + ' Local OCR' : 'Mirage') + ' read “' + words.split('\n').slice(0, 3).join(' · ') + '”.'
     else shotSummary.textContent = error || 'Mirage found no identifiable scene or text.'
-    shotResult.hidden = false
+    if (description || words) {
+      shotSource.textContent = description ? 'Described by Mirage' : error ? 'Local OCR' : 'Read by Mirage'
+      shotSource.hidden = false
+    }
   } catch (error) { shotSummary.textContent = error.message }
   finally { shot.disabled = false }
 }
@@ -210,18 +524,52 @@ if (token) localStorage.setItem('control', token)
 sessionStorage.removeItem('control')
 let enabled = false
 let queue = []
-let sending = false
 let drag = null
-function enable(value) {
-  if (!value) cancelDrag()
-  enabled = value
-  control.hidden = !token
+// Input travels over one WebSocket and runs in the order sent. The server
+// answers only a failure. Each input carries the number of failures seen so
+// far, so the server can discard what was sent before this page heard of one.
+let socket = null
+let round = 0
+// A stale picture no longer shows where a click or key would land, so input
+// waits until video returns.
+let stale = false
+const view = document.querySelector('#view')
+const hint = document.querySelector('#mode-hint')
+const sharp = new Intl.DateTimeFormat(undefined, {timeStyle:'medium'})
+function showMode() {
+  const sending = enabled && !stale
+  document.querySelector('#mode').hidden = !token
   document.querySelector('#view-only').hidden = Boolean(token)
-  control.textContent = value ? 'Release input' : 'Enable input'
-  control.setAttribute('aria-pressed', String(value))
-  screen.title = value ? 'Click the desktop to type' : ''
+  control.setAttribute('aria-pressed', String(enabled))
+  view.setAttribute('aria-pressed', String(!enabled))
+  hint.textContent = !token ? '' : !enabled ? 'Input released' : stale ? 'Input paused' : 'Click the desktop to type'
+  document.body.toggleAttribute('data-input', sending)
+  screen.title = sending ? 'Click the desktop to type' : ''
+}
+function stopInput() {
+  cancelDrag()
+  queue = queue.filter(input => input.action === 'drag-cancel')
+  keyboard.blur()
+}
+function setStale(value) {
+  if (stale !== value) {
+    stale = value
+    document.body.toggleAttribute('data-stale', stale)
+    if (stale) stopInput()
+    showMode()
+  }
+  document.querySelector('#waiting').hidden = !stale
+  if (!stale) return
+  document.querySelector('#waiting-title').textContent = status.textContent
+  const shown = (screen.naturalWidth ?? screen.width) > 0 && lastSent.dateTime
+  document.querySelector('#waiting-text').textContent = (shown ? 'This is the last frame, from ' + sharp.format(new Date(lastSent.dateTime)) + '. ' : '') + 'The viewer keeps retrying and picks up again on its own.'
+}
+function enable(value) {
+  enabled = value
+  if (value) connect()
+  else stopInput()
   feedback.textContent = ''
-  if (!value) { queue = queue.filter(input => input.action === 'drag-cancel'); keyboard.blur() }
+  showMode()
 }
 function acceptFragment(hash) {
   const candidate = new URLSearchParams(hash.slice(1)).get('control')
@@ -237,50 +585,62 @@ function readLink() {
 enable(Boolean(token))
 readLink()
 window.addEventListener('hashchange', readLink)
-control.onclick = () => enable(!enabled)
+control.onclick = () => enable(true)
+view.onclick = () => enable(false)
 
-async function drain() {
-  if (sending) return
-  sending = true
-  try {
-    while (queue.length && (enabled || queue[0].action === 'drag-cancel')) {
-      const input = queue.shift()
-      const response = await fetch('/input', {
-        method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + token},
-        body:JSON.stringify(input), keepalive:input.action === 'drag-cancel'
-      })
-      if (!response.ok) {
-        if (response.status === 403) {
-          localStorage.removeItem('control')
-          token = ''
-          enable(false)
-        }
-        throw Error((await response.text()).trim() || 'Desktop input failed.')
-      }
+function fail(message) {
+  queue = []
+  cancelDrag()
+  keyboard.blur()
+  feedback.textContent = message
+}
+function connect() {
+  if (socket || !token) return
+  const ws = socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/input')
+  ws.onopen = () => { ws.send(JSON.stringify({token})); drain() }
+  ws.onmessage = event => {
+    let reply
+    try { reply = JSON.parse(event.data) } catch { return }
+    if (reply.round === round) round++
+    fail(reply.error || 'Desktop input failed.')
+  }
+  ws.onclose = event => {
+    if (socket !== ws) return
+    socket = null
+    if (event.code === 4403) {
+      localStorage.removeItem('control')
+      token = ''
+      enable(false)
+      feedback.textContent = event.reason || 'Open your control link to send input.'
+      return
     }
-  } catch (error) {
-    queue = []
-    cancelDrag()
-    keyboard.blur()
-    feedback.textContent = error.message
-  } finally { sending = false; if (queue.length) drain() }
+    if (queue.length || drag) fail('Desktop input is disconnected.')
+    if (enabled) setTimeout(connect, 1000)
+  }
+}
+function drain() {
+  if (!socket) return connect()
+  if (socket.readyState !== WebSocket.OPEN) return
+  for (const input of queue.splice(0)) socket.send(JSON.stringify(input))
 }
 function enqueue(input) {
-  if (!enabled) return
+  if (!enabled || stale) return
   feedback.textContent = ''
+  // Inputs wait here only while the socket is connecting.
   const last = queue.at(-1)
-  if (input.action === 'text' && last?.action === 'text' && last.text.length + input.text.length <= 1800) last.text += input.text
-  else if (input.action === 'drag-move' && last?.action === 'drag-move') queue[queue.length - 1] = input
-  else queue.push(input)
+  if (input.action === 'text' && last?.action === 'text' && last.round === round && last.text.length + input.text.length <= 1800) last.text += input.text
+  else if (input.action === 'drag-move' && last?.action === 'drag-move' && last.round === round) queue[queue.length - 1] = {...input, round}
+  else queue.push({...input, round})
   drain()
 }
 
 function inputPoint(event, clamp = false) {
   const frame = screen.getBoundingClientRect()
   const width = screen.naturalWidth ?? screen.width, height = screen.naturalHeight ?? screen.height
-  let x = Math.floor(event.clientX - frame.left)
-  let y = Math.floor(event.clientY - frame.top)
-  if (!width || !height) return null
+  if (!width || !height || !frame.width || !frame.height) return null
+  // The picture may be scaled, so convert to desktop pixels.
+  let x = Math.floor((event.clientX - frame.left) * width / frame.width)
+  let y = Math.floor((event.clientY - frame.top) * height / frame.height)
   if (clamp) {
     x = Math.max(0, Math.min(width - 1, x))
     y = Math.max(0, Math.min(height - 1, y))
@@ -288,7 +648,7 @@ function inputPoint(event, clamp = false) {
   return {x, y, width, height}
 }
 function sendClick(event) {
-  if (!enabled || event.button < 0 || event.button > 2) return
+  if (!enabled || stale || event.button < 0 || event.button > 2) return
   const point = inputPoint(event)
   if (!point) return
   keyboard.focus({preventScroll:true})
@@ -306,13 +666,12 @@ function cancelDrag() {
   const id = drag.id
   clearDrag()
   queue = queue.filter(input => input.pointer !== id)
-  // Serialize cancellation behind the last in-flight input so a late
-  // button-down cannot land after its release.
-  queue.push({action:'drag-cancel', pointer:id})
+  // The release follows any button-down already sent on the socket.
+  queue.push({action:'drag-cancel', pointer:id, round})
   drain()
 }
 screen.addEventListener('pointerdown', event => {
-  if (!enabled || event.pointerType !== 'mouse' || drag) return
+  if (!enabled || stale || event.pointerType !== 'mouse' || drag) return
   if (event.button !== 0) return sendClick(event)
   const point = inputPoint(event)
   if (!point) return
@@ -348,7 +707,7 @@ screen.addEventListener('contextmenu', event => { if (enabled) event.preventDefa
 screen.addEventListener('mousedown', event => { if (enabled) event.preventDefault() })
 const keys = new Set(['Enter','Tab','Escape','Backspace','Delete','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown','Insert','CapsLock'])
 keyboard.addEventListener('keydown', event => {
-  if (!enabled || event.isComposing || event.key === 'Process' || event.getModifierState('AltGraph')) return
+  if (!enabled || stale || event.isComposing || event.key === 'Process' || event.getModifierState('AltGraph')) return
   const shortcut = event.ctrlKey || event.altKey || event.metaKey
   if (event.key.toLowerCase() === 'v' && (event.ctrlKey || event.metaKey) && !event.altKey) return
   if (!(keys.has(event.key) || /^F([1-9]|1[0-9]|2[0-4])$/.test(event.key) || (shortcut && event.key.length === 1))) return
