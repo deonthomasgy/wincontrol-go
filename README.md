@@ -152,6 +152,10 @@ Use **Resolution** in the viewer to change the Windows desktop itself. Choose a 
 
 If another RDP client takes over the session, click **Take over session** on the waiting screen to reclaim it using the configured account. It can disconnect the other client. To select a resolution before reclaiming the session, use **Resolution** and choose **Apply and take over**.
 
+### Listen to Windows
+
+Open the private control link and click **Sound off** to start listening to the Windows desktop on your device. Click **Sound on** to mute this tab. Sound uses the built-in RDP connection. Windows must allow Remote Desktop audio playback.
+
 ### Upload files to Windows
 
 Click **Upload file** in the viewer, choose a file, and open the returned path in Windows File Explorer. Pi and other command-line clients can use `wincontrol upload FILE`. The command prints the path, for example `\\tsclient\Uploads\report.pdf`.

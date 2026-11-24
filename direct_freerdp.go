@@ -145,6 +145,20 @@ func (e *freerdpEngine) resize(width, height int) bool {
 	return e.s != nil && C.wc_resize(e.s, C.uint32_t(width), C.uint32_t(height)) == 1
 }
 
+func (e *freerdpEngine) audio(dst []byte, position *uint64) (int, audioFormat) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if e.s == nil || len(dst) == 0 {
+		return 0, audioFormat{}
+	}
+	var rate C.uint32_t
+	var channels, bits C.uint16_t
+	cursor := C.uint64_t(*position)
+	n := C.wc_read_audio(e.s, (*C.uint8_t)(unsafe.Pointer(&dst[0])), C.size_t(len(dst)), &cursor, &rate, &channels, &bits)
+	*position = uint64(cursor)
+	return int(n), audioFormat{uint32(rate), uint16(channels), uint16(bits)}
+}
+
 func (e *freerdpEngine) key(down bool, scancode uint32) bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()

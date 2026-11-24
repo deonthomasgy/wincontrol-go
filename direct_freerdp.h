@@ -56,6 +56,8 @@ int wc_snapshot(wc_session* s, uint8_t* dst, size_t capacity, int cursor, int* w
 // Each returns 1 when the input was sent.
 int wc_mouse(wc_session* s, uint16_t flags, uint16_t x, uint16_t y);
 int wc_resize(wc_session* s, uint32_t width, uint32_t height);
+size_t wc_read_audio(wc_session* s, uint8_t* dst, size_t capacity,
+                     uint64_t* position, uint32_t* rate, uint16_t* channels, uint16_t* bits);
 int wc_key(wc_session* s, int down, uint32_t scancode);
 int wc_unicode(wc_session* s, int down, uint16_t code);
 // Sets the server's lock keys (TS_SYNC_* flags).

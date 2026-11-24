@@ -52,6 +52,7 @@ type rdpEngine interface {
 	sequence() (uint64, bool)
 	size() (int, int, bool)
 	resize(width, height int) bool
+	audio(dst []byte, position *uint64) (n int, format audioFormat)
 	// Copies the screen as BGRX rows into dst, which grows as needed, with
 	// the mouse pointer drawn in when cursor is set.
 	snapshot(dst []byte, cursor bool) ([]byte, int, int, uint64, bool)

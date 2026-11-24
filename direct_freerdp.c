@@ -1,6 +1,7 @@
 //go:build cgo && !nofreerdp
 
 #include "direct_freerdp.h"
+#include "direct_audio.h"
 
 #include <pthread.h>
 #include <stdlib.h>
@@ -23,6 +24,7 @@
 struct wc_session
 {
 	rdpContext* context;
+	wc_audio_buffer* audio;
 	// Held while FreeRDP processes server data, while input is sent, and
 	// while the screen is copied, so each sees a consistent connection.
 	pthread_mutex_t lock;
@@ -56,6 +58,11 @@ typedef struct
 static wc_session* session_of(freerdp* instance)
 {
 	return ((wc_context*)instance->context)->session;
+}
+
+wc_audio_buffer* wc_audio_for_context(rdpContext* context)
+{
+	return ((wc_context*)context)->session->audio;
 }
 
 static BOOL wc_begin_paint(rdpContext* context)
@@ -421,7 +428,6 @@ wc_session* wc_new(const wc_options* o)
 	          freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, FALSE) &&
 	          // US keyboard scancodes.
 	          freerdp_settings_set_uint32(settings, FreeRDP_KeyboardLayout, 0x0409) &&
-	          freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, FALSE) &&
 	          freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, FALSE) &&
 	          freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, TRUE) &&
 	          // The graphics pipeline needs a channel add-in. Plain bitmap
@@ -438,6 +444,11 @@ wc_session* wc_new(const wc_options* o)
 	{
 		const char* drive[] = { "drive", "Uploads", o->upload_path };
 		ok = freerdp_client_add_device_channel(settings, ARRAYSIZE(drive), drive);
+	}
+	if (ok)
+	{
+		s->audio = wc_audio_new(settings);
+		ok = freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, s->audio != NULL);
 	}
 	if (!ok)
 	{
@@ -510,6 +521,7 @@ void wc_free(wc_session* s)
 		return;
 	if (s->context)
 		freerdp_client_context_free(s->context);
+	wc_audio_free(s->audio);
 	free(s->cursor);
 	pthread_mutex_destroy(&s->lock);
 	free(s);
@@ -568,6 +580,12 @@ int wc_snapshot(wc_session* s, uint8_t* dst, size_t capacity, int cursor, int* w
 		draw_cursor(s, dst, (int)gdi->width, (int)gdi->height);
 	pthread_mutex_unlock(&s->lock);
 	return 1;
+}
+
+size_t wc_read_audio(wc_session* s, uint8_t* dst, size_t capacity,
+                     uint64_t* position, uint32_t* rate, uint16_t* channels, uint16_t* bits)
+{
+	return wc_audio_read(s->audio, dst, capacity, position, rate, channels, bits);
 }
 
 int wc_resize(wc_session* s, uint32_t width, uint32_t height)

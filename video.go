@@ -588,6 +588,7 @@ func serveVideo(ctx context.Context, b bridge, direct bool, timeout time.Duratio
 	mux.HandleFunc("GET /desktop.mp4", feed.gpuVideo)
 	mux.HandleFunc("GET /frames", feed.stream)
 	mux.HandleFunc("GET /status", feed.status)
+	mux.HandleFunc("GET /audio", control.streamAudio)
 	mux.HandleFunc("GET /api/upload", control.uploadFile)
 	mux.HandleFunc("POST /api/upload", control.uploadFile)
 	mux.HandleFunc("GET /api/state", control.apiState)
