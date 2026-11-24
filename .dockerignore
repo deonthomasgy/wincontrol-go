@@ -1,0 +1,8 @@
+*
+!go.mod
+!go.sum
+!*.go
+!*.c
+!*.h
+!viewer.html
+!hosts.html

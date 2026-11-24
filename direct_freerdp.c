@@ -7,7 +7,10 @@
 #include <string.h>
 
 #include <freerdp/client.h>
+#include <freerdp/client/cmdline.h>
+#include <freerdp/client/disp.h>
 #include <freerdp/error.h>
+#include <freerdp/event.h>
 #include <freerdp/freerdp.h>
 #include <freerdp/codec/color.h>
 #include <freerdp/gdi/gdi.h>
@@ -25,6 +28,8 @@ struct wc_session
 	pthread_mutex_t lock;
 	// Connected, with the GDI ready. Guarded by lock.
 	int ready;
+	DispClientContext* display;
+	uint64_t max_monitor_area;
 	int trust_changed;
 	int certificate_changed;
 	uint32_t last_error;
@@ -225,13 +230,42 @@ static BOOL wc_keyboard_indicators(rdpContext* context, UINT16 led_flags)
 	return TRUE;
 }
 
+static UINT wc_display_caps(DispClientContext* display, UINT32 monitors, UINT32 area_a, UINT32 area_b)
+{
+	wc_session* s = display->custom;
+	s->max_monitor_area = monitors > 0 ? (uint64_t)area_a * area_b : 0;
+	return CHANNEL_RC_OK;
+}
+
+static void wc_channel_connected(void* context, const ChannelConnectedEventArgs* event)
+{
+	if (strcmp(event->name, DISP_DVC_CHANNEL_NAME) != 0 || !event->pInterface)
+		return;
+	wc_session* s = ((wc_context*)context)->session;
+	s->display = event->pInterface;
+	s->display->custom = s;
+	s->display->DisplayControlCaps = wc_display_caps;
+}
+
+static void wc_channel_disconnected(void* context, const ChannelDisconnectedEventArgs* event)
+{
+	if (strcmp(event->name, DISP_DVC_CHANNEL_NAME) == 0)
+	{
+		wc_session* s = ((wc_context*)context)->session;
+		s->display = NULL;
+		s->max_monitor_area = 0;
+	}
+}
+
 static BOOL wc_pre_connect(freerdp* instance)
 {
 	// Runs after freerdp_connect resets the abort event.
 	if (__atomic_load_n(&session_of(instance)->stopping, __ATOMIC_SEQ_CST))
 		return FALSE;
 	rdpSettings* settings = instance->context->settings;
-	return freerdp_settings_set_uint32(settings, FreeRDP_OsMajorType, OSMAJORTYPE_UNIX) &&
+	return PubSub_SubscribeChannelConnected(instance->context->pubSub, wc_channel_connected) >= 0 &&
+	       PubSub_SubscribeChannelDisconnected(instance->context->pubSub, wc_channel_disconnected) >= 0 &&
+	       freerdp_settings_set_uint32(settings, FreeRDP_OsMajorType, OSMAJORTYPE_UNIX) &&
 	       freerdp_settings_set_uint32(settings, FreeRDP_OsMinorType, OSMINORTYPE_UNSPECIFIED);
 }
 
@@ -389,6 +423,7 @@ wc_session* wc_new(const wc_options* o)
 	          freerdp_settings_set_uint32(settings, FreeRDP_KeyboardLayout, 0x0409) &&
 	          freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, FALSE) &&
 	          freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, FALSE) &&
+	          freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, TRUE) &&
 	          // The graphics pipeline needs a channel add-in. Plain bitmap
 	          // updates need none.
 	          freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, FALSE) &&
@@ -399,6 +434,11 @@ wc_session* wc_new(const wc_options* o)
 	// Without a domain, Kerberos cannot apply: go straight to NTLM.
 	else if (ok)
 		ok = freerdp_settings_set_string(settings, FreeRDP_AuthenticationPackageList, "!kerberos");
+	if (ok && o->upload_path && *o->upload_path)
+	{
+		const char* drive[] = { "drive", "Uploads", o->upload_path };
+		ok = freerdp_client_add_device_channel(settings, ARRAYSIZE(drive), drive);
+	}
 	if (!ok)
 	{
 		wc_free(s);
@@ -528,6 +568,25 @@ int wc_snapshot(wc_session* s, uint8_t* dst, size_t capacity, int cursor, int* w
 		draw_cursor(s, dst, (int)gdi->width, (int)gdi->height);
 	pthread_mutex_unlock(&s->lock);
 	return 1;
+}
+
+int wc_resize(wc_session* s, uint32_t width, uint32_t height)
+{
+	DISPLAY_CONTROL_MONITOR_LAYOUT monitor = {
+		.Flags = DISPLAY_CONTROL_MONITOR_PRIMARY,
+		.Width = width,
+		.Height = height,
+		.PhysicalWidth = width * 254 / 960,
+		.PhysicalHeight = height * 254 / 960,
+		.DesktopScaleFactor = 100,
+		.DeviceScaleFactor = 100,
+	};
+	pthread_mutex_lock(&s->lock);
+	int ok = s->ready && s->display && s->display->SendMonitorLayout &&
+	         (uint64_t)width * height <= s->max_monitor_area &&
+	         s->display->SendMonitorLayout(s->display, 1, &monitor) == CHANNEL_RC_OK;
+	pthread_mutex_unlock(&s->lock);
+	return ok;
 }
 
 int wc_mouse(wc_session* s, uint16_t flags, uint16_t x, uint16_t y)

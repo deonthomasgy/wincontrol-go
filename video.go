@@ -27,6 +27,9 @@ import (
 //go:embed viewer.html
 var viewer []byte
 
+//go:embed hosts.html
+var hostsPage []byte
+
 // Each reader holds at most one pending frame. A slow reader skips frames.
 type videoFeed struct {
 	gpu       map[bool]*gpuStream  // by gpuStream.full
@@ -262,15 +265,22 @@ func (v *videoFeed) status(w http.ResponseWriter, r *http.Request) {
 		// Some viewer received a frame recently, whatever this one sees.
 		Desktop bool `json:"desktop"`
 		// Why wincontrol's own RDP connection is down.
-		Problem string `json:"problem,omitempty"`
+		Problem      string `json:"problem,omitempty"`
+		Direct       bool   `json:"direct,omitempty"`
+		Connected    bool   `json:"connected,omitempty"`
+		Waiting      bool   `json:"waiting,omitempty"`
+		SessionTaken bool   `json:"sessionTaken,omitempty"`
+		Width        int    `json:"width,omitempty"`
+		Height       int    `json:"height,omitempty"`
 	}{}
 	if config, err := loadRDPConfig(); err == nil && config.missing() == "" {
 		result.Reconnect = true
 	}
 	if v.direct != nil {
-		if state := v.direct.state(); !state.Connected {
-			result.Problem = state.Problem
-		}
+		state := v.direct.state()
+		result.Direct, result.Connected = true, state.Connected
+		result.Problem, result.Waiting, result.SessionTaken = state.Problem, state.Waiting, state.SessionTaken
+		result.Width, result.Height = state.Width, state.Height
 	}
 	v.mu.Lock()
 	now := time.Now()
@@ -557,8 +567,18 @@ func serveVideo(ctx context.Context, b bridge, direct bool, timeout time.Duratio
 	mux := http.NewServeMux()
 	control := &desktopControl{feed: feed, token: token, slot: make(chan struct{}, 1), worker: inputWorker{bridge: b}}
 	defer control.close()
+	mux.HandleFunc("GET /hosts", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(hostsPage)
+	})
+	mux.HandleFunc("GET /api/hosts", control.savedHosts)
+	mux.HandleFunc("POST /api/hosts", control.savedHosts)
+	mux.HandleFunc("DELETE /api/hosts", control.savedHosts)
+	mux.HandleFunc("POST /api/hosts/{id}/connect", control.connectHost)
+	mux.HandleFunc("GET /api/hosts/scan", control.scanHosts)
 	mux.HandleFunc("GET /input", control.serve)
 	mux.HandleFunc("POST /rdp/reconnect", control.reconnect)
+	mux.HandleFunc("POST /rdp/resolution", control.changeResolution)
 	mux.HandleFunc("POST /screenshot", feed.screenshotHandler())
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -568,6 +588,8 @@ func serveVideo(ctx context.Context, b bridge, direct bool, timeout time.Duratio
 	mux.HandleFunc("GET /desktop.mp4", feed.gpuVideo)
 	mux.HandleFunc("GET /frames", feed.stream)
 	mux.HandleFunc("GET /status", feed.status)
+	mux.HandleFunc("GET /api/upload", control.uploadFile)
+	mux.HandleFunc("POST /api/upload", control.uploadFile)
 	mux.HandleFunc("GET /api/state", control.apiState)
 	mux.HandleFunc("GET /api/screenshot", control.apiScreenshot)
 	mux.HandleFunc("POST /api/input", control.apiInput)

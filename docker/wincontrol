@@ -1,0 +1,63 @@
+#!/bin/sh
+# Runs a wincontrol command in the wincontrol container (see compose.yaml),
+# from the same working directory, so relative screenshot paths land here.
+# Install as ~/.local/bin/wincontrol.
+name=${WINCONTROL_CONTAINER:-wincontrol}
+
+# Only the home directory and /tmp are shared with the container.
+shared() {
+	case "$1" in
+	"$HOME" | "$HOME"/* | /tmp | /tmp/*) return 0 ;;
+	esac
+	return 1
+}
+dir=$(pwd -P 2>/dev/null) || dir=$PWD
+if ! shared "$dir"; then
+	echo "wincontrol: $PWD is not shared with the container (only $HOME and /tmp are); relative paths will fail" >&2
+	dir=/
+fi
+
+# A screenshot written outside the shared directories would stay inside the
+# container.
+check() {
+	case "$1" in
+	/*) shared "$1" && return 0 ;;
+	*) return 0 ;;
+	esac
+	echo "wincontrol: $1 is not shared with the container: use a path under $HOME or /tmp" >&2
+	exit 2
+}
+command=
+previous=
+for arg do
+	case "$previous" in --shot) check "$arg" ;; esac
+	case "$arg" in --shot=*) check "${arg#--shot=}" ;; esac
+	case "$arg" in -*) ;; *) [ -z "$command" ] && case "$previous" in --timeout | --viewer | --container | --display) ;; *) command=$arg ;; esac ;; esac
+	previous=$arg
+	last=$arg
+done
+[ "$command" = shot ] && check "$last"
+
+if ! docker container inspect -f '{{.State.Running}}' "$name" 2>/dev/null | grep -qx true; then
+	echo "wincontrol: the $name container is not running (start it with: cd ~/GODEV/wincontrol-go && docker compose up -d)" >&2
+	exit 1
+fi
+
+# docker exec does not pass signals on, so stopping this command must stop
+# the one in the container itself.
+pidfile=$(mktemp /tmp/wincontrol-exec.XXXXXX) || exit 1
+docker exec -w "$dir" "$name" sh -c 'echo $$ >"$0"; exec wincontrol "$@"' "$pidfile" "$@" &
+child=$!
+stop() {
+	pid=$(cat "$pidfile" 2>/dev/null)
+	[ -n "$pid" ] && docker exec "$name" kill -TERM "$pid" 2>/dev/null
+	wait "$child"
+	rm -f "$pidfile"
+	exit "$1"
+}
+trap 'stop 130' INT
+trap 'stop 143' TERM HUP
+wait "$child"
+status=$?
+rm -f "$pidfile"
+exit "$status"

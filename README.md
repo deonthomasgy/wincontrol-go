@@ -18,6 +18,32 @@ The binary then needs the FreeRDP 3 libraries (`libfreerdp3-3`, `libfreerdp-clie
 
 Text recognition (`find`, `wait`, `--wait-for`) uses the host's Tesseract (`sudo apt install tesseract-ocr`), or the bridge container's when the host has none. WebP screenshots use the host's ImageMagick.
 
+## Docker
+
+`compose.yaml` runs the stream service in a container built from the `Dockerfile` (Ubuntu with FreeRDP 3, FFmpeg with VAAPI and Vulkan, Tesseract and ImageMagick), so the host needs only Docker:
+
+```sh
+docker compose up -d --build
+install -m 755 docker/wincontrol ~/.local/bin/wincontrol
+```
+
+`docker/wincontrol` is the `wincontrol` command for the host and for agents such as Pi: it runs each command inside the container with `docker exec`, from the same working directory, so `wincontrol shot data/x.png` writes `./data/x.png` as before. It needs membership of the `docker` group. Set `WINCONTROL_CONTAINER` to use a container with another name.
+
+The container:
+
+- runs as your user (`WINCONTROL_UID`/`WINCONTROL_GID`, default 1000) with the `video` and `render` groups (`WINCONTROL_VIDEO_GID`/`WINCONTROL_RENDER_GID`, default 44 and 115) for the webcam and the GPU;
+- sees your home directory and `/tmp` at the same paths, so it reads `~/.config/wincontrol/rdp.conf`, keeps trusted certificates in `~/.config/wincontrol/freerdp`, and runs Mirage from `~/.local/bin/cactus` for `--details`. Screenshot paths and the working directory must be under one of those two; the wrapper refuses other screenshot paths, which would otherwise stay inside the container;
+- uses the host network, so the viewer is on port 8765 as before and Windows is reached as from the host;
+- keeps the control credential in `~/.local/state/wincontrol`, so control links survive restarts. To revoke every control link, delete `~/.local/state/wincontrol/wincontrol/*.token`, run `docker restart wincontrol`, and get a new link with `wincontrol control-link`;
+- mounts `/dev` and may use only video4linux and DRI devices, so a loopback camera created later is picked up;
+- restarts with Docker, at boot included. Give the password with `password-file` in the settings: the container does not see your shell's environment.
+
+The container supports only wincontrol's own RDP connection: `mode = bridge`, `--container` and `--display` need the docker CLI and do not work there.
+
+Stopping the wrapper (Ctrl-C, or an agent's command timeout) stops the command in the container. An agent should still pass a `--timeout` shorter than its own limit, because a killed wrapper cannot pass anything on.
+
+`docker logs -f wincontrol` shows the service log. After changing the code, run `docker compose up -d --build`.
+
 ## Commands
 
 Run from the directory where you want relative screenshot paths to resolve. For example, from the QuickBooks project:
@@ -121,6 +147,22 @@ Two mouse options sit beside the View and Control switch, and each browser remem
 - **Smooth mouse** makes the desktop's pointer glide to a new place instead of jumping there. The glide starts and stops gently, bows slightly off the straight line, and takes up to 0.4 seconds for a long trip. It applies to clicks, the start of a drag, and captured movement of 16 pixels or more.
 
 The link grants input access to its holder. The service uses HTTP on the configured LAN listener. Use a trusted network or a protected tunnel. Input travels over one WebSocket per viewer and runs in the order sent. Clicks are rejected if the desktop dimensions have changed since the displayed frame. After a failed input, the viewer shows the reason and the server discards whatever that viewer sent before it saw the failure. A viewer that disconnects during a drag releases the mouse button.
+
+Use **Resolution** in the viewer to change the Windows desktop itself. Choose a preset, enter dimensions, or select **Match this window**. If Windows cannot resize the live session, **Apply and reconnect** requests the size at connection time. WinControl remembers the last applied size for that target while the service runs. Edit a saved host's resolution to set its default across service restarts.
+
+If another RDP client takes over the session, click **Take over session** on the waiting screen to reclaim it using the configured account. It can disconnect the other client. To select a resolution before reclaiming the session, use **Resolution** and choose **Apply and take over**.
+
+### Upload files to Windows
+
+Click **Upload file** in the viewer, choose a file, and open the returned path in Windows File Explorer. Pi and other command-line clients can use `wincontrol upload FILE`. The command prints the path, for example `\\tsclient\Uploads\report.pdf`.
+
+WinControl redirects an isolated **Uploads** drive into its built-in RDP connection. Copy files to a Windows folder to keep them after that connection ends. A host must allow RDP drive redirection. Each upload accepts up to 512 MiB, and the Docker wrapper reads source files under your home directory or `/tmp`.
+
+## Saved hosts
+
+Open **Saved hosts** from the viewer to add, edit, search, and connect to Windows hosts. Each profile saves its address (including an optional port), username, domain, password, and resolution. Profiles are stored in a private hosts.json beside rdp.conf. Connecting selects that profile for subsequent reconnects and service restarts, overriding the connection credentials from rdp.conf and environment variables. The service shares one connection across viewers, so switching hosts changes everyone’s desktop. Profile management requires the private control link and the built-in FreeRDP connection.
+
+**Scan network** checks a private IPv4 subnet of /24 or smaller from the WinControl server. It checks port 3389 with up to 64 concurrent probes and confirms an RDP response. A typical scan completes within four seconds. Choose **Add host** on a result to enter its credentials and save it.
 
 ## Connecting to Windows
 

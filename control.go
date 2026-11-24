@@ -370,7 +370,8 @@ type desktopControl struct {
 	lease    *time.Timer
 	deadline time.Time
 	// Held while an RDP connection starts.
-	rdp sync.Mutex
+	rdp    sync.Mutex
+	upload sync.Mutex
 }
 
 const dragLease = 4 * time.Second

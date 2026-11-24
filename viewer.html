@@ -74,6 +74,19 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
 .dialog-foot { display:flex; flex-wrap:wrap; gap:.5rem; padding:1rem 1.5rem; border-top:1px solid #2a323b; background:#171d23 }
 #save-shot { background:#e8ecf0; border-color:#e8ecf0; color:#0b0d10; font-weight:600 }
 #done-shot { margin-left:auto }
+#resolution-dialog, #upload-dialog { width:min(510px,calc(100vw - 2rem)) }
+#resolution-dialog .dialog-body { gap:.9rem }
+#resolution-dialog label { display:grid; gap:.35rem; min-width:0 }
+#resolution-dialog input, #resolution-dialog select { width:100%; min-width:0; padding:.55rem; font:inherit; color:inherit; background:#141a20; border:1px solid #465364; border-radius:6px; color-scheme:dark }
+#resolution-dialog p { margin:0; color:#b4bfca }
+#resolution-dialog #resolution-message { color:#ffd27a }
+.resolution-dimensions { display:grid; grid-template-columns:1fr 1fr; gap:1rem }
+#resolution-apply { background:#ffb224; color:#1a1300; font-weight:600 }
+#upload-dialog label { display:grid; gap:.45rem }
+#upload-dialog input { min-width:0; width:100%; padding:.55rem; font:inherit; color:inherit; background:#141a20; border:1px solid #465364; border-radius:6px; color-scheme:dark }
+#upload-dialog p { margin:0; color:#b4bfca }
+#upload-dialog progress { width:100%; accent-color:#ffb224 }
+#upload-send { background:#ffb224; color:#1a1300; font-weight:600 }
 @media (max-width:900px) { #view-only span, #mode-hint, .rule { display:none } }
 @media (max-width:540px) { header { gap:.4rem; padding:.4rem } #metrics span:last-child { display:none } }
 </style>
@@ -87,6 +100,7 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
   </div>
 </div>
 <div id="tools">
+  <a href="/hosts" style="color:inherit;padding:.6rem">Saved hosts</a>
   <div class="segments" role="group" aria-label="Zoom">
     <button type="button" id="zoom-fit" title="Scale the desktop to fill the window">Fit</button>
     <button type="button" id="zoom-actual" title="One desktop pixel per screen pixel">100%</button>
@@ -94,6 +108,8 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
   <button type="button" id="video-mode" hidden title="Changes only sends a frame when the desktop changes and a few a second otherwise: the least bandwidth. Every frame sends all frames with a full image each second: more bandwidth, slightly less host CPU."></button>
   <button type="button" id="shot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>Screenshot</button>
   <button type="button" id="reconnect" hidden title="Start the RDP connection to Windows again. Programs on the desktop keep running."><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-13.7 5.7M4 12a8 8 0 0 1 13.7-5.7"/><path d="M18 3v4h-4M6 21v-4h4"/></svg><span>Reconnect</span></button>
+  <button type="button" id="resolution" hidden>Resolution</button>
+  <button type="button" id="upload" hidden>Upload file</button>
   <button type="button" id="full" class="icon" aria-label="Full screen" title="Full screen"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></svg></button>
   <span class="rule" aria-hidden="true"></span>
   <span id="mode-hint"></span>
@@ -138,6 +154,52 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
     <button type="button" id="copy-shot" hidden>Copy text</button>
     <button type="button" id="done-shot" class="quiet">Close</button>
   </div>
+</dialog>
+<dialog id="resolution-dialog" aria-labelledby="resolution-title">
+  <div class="dialog-head"><h2 id="resolution-title">Windows resolution</h2></div>
+  <form id="resolution-form">
+    <div class="dialog-body">
+      <p id="resolution-current"></p>
+      <label>Preset
+        <select id="resolution-preset">
+          <option value="custom">Custom</option>
+          <option value="window">Match this window</option>
+          <option value="1280x720">1280 × 720</option>
+          <option value="1536x960">1536 × 960</option>
+          <option value="1920x1080">1920 × 1080</option>
+          <option value="1920x1200">1920 × 1200</option>
+          <option value="2560x1440">2560 × 1440</option>
+          <option value="3840x2160">3840 × 2160</option>
+        </select>
+      </label>
+      <div class="resolution-dimensions">
+        <label>Width<input id="resolution-width" type="number" min="200" max="8192" step="2" required></label>
+        <label>Height<input id="resolution-height" type="number" min="200" max="8192" required></label>
+      </div>
+      <p id="resolution-message" role="status"></p>
+    </div>
+    <div class="dialog-foot">
+      <button id="resolution-cancel" type="button">Close</button>
+      <button id="resolution-apply" type="submit">Apply</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="upload-dialog" aria-labelledby="upload-title">
+  <div class="dialog-head"><h2 id="upload-title">Upload to Windows</h2></div>
+  <form id="upload-form">
+    <div class="dialog-body">
+      <label>File<input id="upload-file" type="file" required></label>
+      <progress id="upload-progress" aria-label="Upload progress" max="1" hidden></progress>
+      <p id="upload-message" role="status"></p>
+      <label id="upload-result" hidden>Copy this path into Windows File Explorer
+        <input id="upload-path" type="text" readonly>
+      </label>
+    </div>
+    <div class="dialog-foot">
+      <button id="upload-close" type="button">Close</button>
+      <button id="upload-send" type="submit">Upload</button>
+    </div>
+  </form>
 </dialog>
 <script>
 let screen = document.querySelector('#screen')
@@ -450,8 +512,18 @@ async function updateStatus() {
     canReconnect = Boolean(state.reconnect)
     desktopLive = Boolean(state.desktop)
     rdpProblem = state.problem || ''
+    rdpWaiting = Boolean(state.waiting)
+    sessionTaken = Boolean(state.sessionTaken)
+    directRDP = Boolean(state.direct)
+    rdpConnected = Boolean(state.connected)
+    rdpWidth = state.width || 0
+    rdpHeight = state.height || 0
     showReconnect()
-    showStream(state.live, state.live ? 'Live' : 'Waiting for desktop…')
+    showResolution()
+    uploadButton.hidden = !token || !directRDP
+    uploadButton.disabled = !rdpConnected
+    const live = state.live && (!directRDP || rdpConnected)
+    showStream(live, live ? 'Live' : 'Waiting for desktop…')
   } catch {
     fps.textContent = '— fps'
     showStream(false, 'Disconnected')
@@ -619,7 +691,8 @@ function setStale(value) {
   const shown = (screen.naturalWidth ?? screen.width) > 0 && lastSent.dateTime
   // Why wincontrol's own RDP connection is down, as a sentence.
   const problem = rdpProblem ? rdpProblem[0].toUpperCase() + rdpProblem.slice(1) + (/[.!?…]$/.test(rdpProblem) ? ' ' : '. ') : ''
-  document.querySelector('#waiting-text').textContent = (shown ? 'This is the last frame, from ' + sharp.format(new Date(lastSent.dateTime)) + '. ' : '') + problem + 'The viewer keeps retrying and picks up again on its own.'
+  const next = sessionTaken ? 'Take over to reclaim the Windows session.' : rdpWaiting ? 'Reconnect to try again.' : 'The viewer keeps retrying and picks up again on its own.'
+  document.querySelector('#waiting-text').textContent = (shown ? 'This is the last frame, from ' + sharp.format(new Date(lastSent.dateTime)) + '. ' : '') + problem + next
 }
 function enable(value) {
   enabled = value
@@ -880,34 +953,225 @@ let canReconnect = false
 // has no picture.
 let desktopLive = false
 let reconnecting = false
+let rdpWaiting = false
+let sessionTaken = false
+let directRDP = false
+let rdpConnected = false
+let rdpWidth = 0, rdpHeight = 0
 function showReconnect() {
   for (const button of reconnectButtons) {
     button.hidden = !token || !canReconnect
     button.disabled = reconnecting
   }
-  reconnectButtons[0].querySelector('span').textContent = reconnecting ? 'Reconnecting…' : 'Reconnect'
-  reconnectButtons[1].textContent = reconnecting ? 'Reconnecting…' : 'Reconnect RDP'
+  const takeover = sessionTaken ? 'Take over session' : ''
+  reconnectButtons[0].querySelector('span').textContent = reconnecting ? 'Connecting…' : takeover || 'Reconnect'
+  reconnectButtons[1].textContent = reconnecting ? 'Connecting…' : takeover || 'Reconnect RDP'
 }
-async function reconnectRDP(trustNew = false) {
-  if (reconnecting || !token) return
-  if (!trustNew && (!stale || desktopLive) && !confirm('The desktop is live. Reconnect anyway? The RDP connection drops for a few seconds; programs on the desktop keep running.')) return
+function confirmReconnect() {
+  if (sessionTaken) return confirm('Take over the Windows session? This can disconnect the other RDP client.')
+  if (rdpConnected || desktopLive || !stale) return confirm('Reconnect to Windows? The desktop may be unavailable for a few seconds.')
+  return true
+}
+async function rdpRequest(path, params, body) {
+  const headers = {'X-WinControl-Control': token}
+  if (body) headers['Content-Type'] = 'application/json'
+  const send = () => fetch(path + '?' + params, {method:'POST', headers, body})
+  const response = await send()
+  if (response.headers.get('X-WinControl-Certificate') === 'changed' &&
+      confirm('Windows presented a different certificate. Trust this certificate and connect?')) {
+    params.set('trust', 'new')
+    return send()
+  }
+  return response
+}
+async function reconnectRDP() {
+  if (reconnecting || !token || !confirmReconnect()) return
   reconnecting = true
   showReconnect()
-  let changed = false
+  showResolution()
   try {
-    const response = await fetch('/rdp/reconnect' + (trustNew ? '?trust=new' : ''), {method:'POST', headers:{'X-WinControl-Control': token}})
+    const response = await rdpRequest('/rdp/reconnect', new URLSearchParams())
     feedback.textContent = response.ok ? '' : (await response.text()).trim() || 'Reconnect failed.'
-    changed = response.headers.get('X-WinControl-Certificate') === 'changed'
   } catch {
     feedback.textContent = 'Reconnect failed: the viewer server did not answer.'
+  } finally {
+    reconnecting = false
+    showReconnect()
+    showResolution()
   }
-  reconnecting = false
-  showReconnect()
-  // Windows renews its own RDP certificate from time to time, but a changed
-  // certificate can also mean someone is intercepting the connection.
-  if (changed && confirm("The Windows computer presented a different certificate from the one trusted before. That is expected after Windows renews it, but it can also mean the connection is being intercepted.\n\nTrust the new certificate and connect?")) void reconnectRDP(true)
 }
 for (const button of reconnectButtons) button.onclick = () => reconnectRDP()
+
+const resolutionButton = document.querySelector('#resolution')
+const resolutionDialog = document.querySelector('#resolution-dialog')
+const resolutionPreset = document.querySelector('#resolution-preset')
+const resolutionWidth = document.querySelector('#resolution-width')
+const resolutionHeight = document.querySelector('#resolution-height')
+const resolutionMessage = document.querySelector('#resolution-message')
+const resolutionApply = document.querySelector('#resolution-apply')
+let resizeNeedsReconnect = false
+function showResolution() {
+  resolutionButton.hidden = !token || !directRDP || !canReconnect
+  resolutionButton.disabled = reconnecting
+  document.querySelector('#resolution-current').textContent = rdpWidth && rdpHeight
+    ? 'Current desktop: ' + rdpWidth + ' × ' + rdpHeight
+    : 'The selected size will be used when connecting to Windows.'
+  resolutionApply.disabled = reconnecting
+  if (reconnecting) resolutionApply.textContent = 'Applying…'
+  else if (sessionTaken) resolutionApply.textContent = 'Apply and take over'
+  else resolutionApply.textContent = resizeNeedsReconnect || !rdpConnected ? 'Apply and reconnect' : 'Apply'
+}
+resolutionButton.onclick = () => {
+  resolutionPreset.value = 'custom'
+  resolutionWidth.value = rdpWidth - rdpWidth % 2 || 1536
+  resolutionHeight.value = rdpHeight || 960
+  resetResolutionChoice()
+  resolutionDialog.showModal()
+}
+resolutionPreset.onchange = () => {
+  const preset = resolutionPreset.value
+  if (preset === 'window') {
+    const box = getComputedStyle(stage)
+    const even = value => Math.min(8192, Math.max(200, Math.floor(value / 2) * 2))
+    resolutionWidth.value = even(stage.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight))
+    resolutionHeight.value = even(stage.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom))
+  } else if (preset !== 'custom') {
+    const [width, height] = preset.split('x')
+    resolutionWidth.value = width
+    resolutionHeight.value = height
+  }
+  resetResolutionChoice()
+}
+function resetResolutionChoice() {
+  resizeNeedsReconnect = false
+  resolutionMessage.textContent = ''
+  showResolution()
+}
+for (const field of [resolutionWidth, resolutionHeight]) field.oninput = () => {
+  resolutionPreset.value = 'custom'
+  resetResolutionChoice()
+}
+document.querySelector('#resolution-cancel').onclick = () => resolutionDialog.close()
+document.querySelector('#resolution-form').onsubmit = async event => {
+  event.preventDefault()
+  if (reconnecting) return
+  const reconnect = resizeNeedsReconnect || !rdpConnected
+  if (reconnect && !confirmReconnect()) return
+  const params = new URLSearchParams()
+  if (reconnect) params.set('reconnect', '1')
+  const size = {width:resolutionWidth.valueAsNumber, height:resolutionHeight.valueAsNumber}
+  reconnecting = true
+  showReconnect()
+  showResolution()
+  resolutionMessage.textContent = ''
+  try {
+    const response = await rdpRequest('/rdp/resolution', params, JSON.stringify(size))
+    if (response.ok) {
+      resolutionDialog.close()
+      return
+    }
+    resizeNeedsReconnect = response.headers.get('X-WinControl-Resize') === 'reconnect' || resizeNeedsReconnect
+    resolutionMessage.textContent = (await response.text()).trim()
+  } catch {
+    resolutionMessage.textContent = 'The viewer server did not answer.'
+  } finally {
+    reconnecting = false
+    showReconnect()
+    showResolution()
+  }
+}
 keyboard.addEventListener('compositionend', sendTypedText)
+
+const uploadButton = document.querySelector('#upload')
+const uploadDialog = document.querySelector('#upload-dialog')
+const uploadForm = document.querySelector('#upload-form')
+const uploadFile = document.querySelector('#upload-file')
+const uploadSend = document.querySelector('#upload-send')
+const uploadProgress = document.querySelector('#upload-progress')
+const uploadMessage = document.querySelector('#upload-message')
+const uploadResult = document.querySelector('#upload-result')
+const uploadPath = document.querySelector('#upload-path')
+const uploadClose = document.querySelector('#upload-close')
+let uploadDestination = null
+let uploadRequest = null
+let destinationRequest = null
+uploadButton.onclick = async () => {
+  uploadForm.reset()
+  uploadResult.hidden = uploadProgress.hidden = true
+  uploadClose.textContent = 'Close'
+  uploadFile.disabled = uploadSend.disabled = true
+  uploadMessage.textContent = 'Checking the Windows connection…'
+  const controller = destinationRequest = new AbortController()
+  uploadDialog.showModal()
+  try {
+    const response = await fetch('/api/upload', {
+      headers:{'X-WinControl-Control':token}, signal:controller.signal
+    })
+    if (!response.ok) throw new Error((await response.text()).trim())
+    const destination = await response.json()
+    if (destinationRequest !== controller) return
+    uploadDestination = destination
+    uploadMessage.textContent = 'Files will appear in ' + destination.folder + ' on ' + destination.host + '.'
+    uploadFile.disabled = uploadSend.disabled = false
+    uploadFile.focus()
+  } catch (error) {
+    if (destinationRequest === controller) uploadMessage.textContent = error.message
+  }
+}
+uploadClose.onclick = () => uploadDialog.close()
+uploadDialog.onclose = () => {
+  destinationRequest?.abort()
+  destinationRequest = uploadDestination = null
+  const request = uploadRequest
+  uploadRequest = null
+  request?.abort()
+}
+uploadPath.onfocus = () => uploadPath.select()
+uploadFile.onchange = () => {
+  uploadResult.hidden = uploadProgress.hidden = true
+  if (uploadDestination) {
+    uploadMessage.textContent = 'Upload to ' + uploadDestination.host + '.'
+  }
+}
+uploadForm.onsubmit = event => {
+  event.preventDefault()
+  const file = uploadFile.files[0]
+  if (!uploadDestination || !file || uploadRequest) return
+  if (file.size > uploadDestination.maxBytes) {
+    uploadMessage.textContent = 'The file exceeds the 512 MiB upload limit.'
+    return
+  }
+  const query = new URLSearchParams({session:uploadDestination.session, name:file.name})
+  const request = uploadRequest = new XMLHttpRequest()
+  uploadFile.disabled = uploadSend.disabled = true
+  uploadResult.hidden = true
+  uploadProgress.hidden = false
+  uploadClose.textContent = 'Cancel upload'
+  uploadProgress.value = 0
+  uploadMessage.textContent = 'Uploading ' + file.name + '…'
+  request.open('POST', '/api/upload?' + query)
+  request.setRequestHeader('X-WinControl-Control', token)
+  request.setRequestHeader('Content-Type', 'application/octet-stream')
+  request.upload.onprogress = event => {
+    if (event.lengthComputable && event.total) uploadProgress.value = event.loaded / event.total
+  }
+  const finish = () => {
+    if (uploadRequest !== request) return
+    uploadRequest = null
+    uploadFile.disabled = uploadSend.disabled = false
+    uploadProgress.hidden = true
+    uploadClose.textContent = 'Close'
+    if (request.status === 201) {
+      uploadPath.value = JSON.parse(request.responseText).path
+      uploadResult.hidden = false
+      uploadMessage.textContent = 'Upload complete. Copy the file to a Windows folder to keep it after disconnecting.'
+      uploadPath.focus()
+    } else {
+      uploadMessage.textContent = request.responseText.trim() || 'The upload was interrupted.'
+    }
+  }
+  request.onload = request.onerror = finish
+  request.send(file)
+}
 </script>
 </html>

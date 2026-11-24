@@ -27,7 +27,7 @@ type freerdpEngine struct {
 }
 
 func openRDP(o rdpOptions) (rdpEngine, error) {
-	strings := []*C.char{C.CString(o.host), C.CString(o.user), C.CString(o.domain), C.CString(o.password), C.CString(o.configPath)}
+	strings := []*C.char{C.CString(o.host), C.CString(o.user), C.CString(o.domain), C.CString(o.password), C.CString(o.configPath), C.CString(o.uploadPath)}
 	defer func() {
 		for _, s := range strings {
 			// Overwrite the password copy before freeing it.
@@ -44,6 +44,7 @@ func openRDP(o rdpOptions) (rdpEngine, error) {
 		width:         C.int(o.width),
 		height:        C.int(o.height),
 		config_path:   strings[4],
+		upload_path:   strings[5],
 		trust_changed: 0,
 	}
 	if o.trustChanged {
@@ -136,6 +137,12 @@ func (e *freerdpEngine) mouse(flags uint16, x, y int) bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.s != nil && C.wc_mouse(e.s, C.uint16_t(flags), C.uint16_t(x), C.uint16_t(y)) == 1
+}
+
+func (e *freerdpEngine) resize(width, height int) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.s != nil && C.wc_resize(e.s, C.uint32_t(width), C.uint32_t(height)) == 1
 }
 
 func (e *freerdpEngine) key(down bool, scancode uint32) bool {

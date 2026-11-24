@@ -1,0 +1,41 @@
+# The wincontrol stream service in Docker. It holds the RDP connection to
+# Windows and serves the viewer on port 8765; the `wincontrol` command on the
+# host (docker/wincontrol) runs the other commands inside this container.
+#
+#   docker compose up -d --build
+#
+# The container runs as your user and sees your home directory at the same
+# path, so the RDP settings in ~/.config/wincontrol, trusted certificates,
+# screenshot paths and the Mirage (cactus) install all work as on the host.
+services:
+  wincontrol:
+    build: .
+    image: wincontrol:local
+    container_name: wincontrol
+    command: ["stream"]
+    restart: unless-stopped
+    init: true
+    # Windows is reached and the viewer served on the host's network.
+    network_mode: host
+    user: "${WINCONTROL_UID:-1000}:${WINCONTROL_GID:-1000}"
+    # video for the webcam loopback device, render for VAAPI.
+    group_add:
+      - "${WINCONTROL_VIDEO_GID:-44}"
+      - "${WINCONTROL_RENDER_GID:-115}"
+    environment:
+      HOME: ${HOME}
+      # Control credentials outlive reboots, so control links keep working.
+      XDG_RUNTIME_DIR: ${HOME}/.local/state/wincontrol
+    volumes:
+      - ${HOME}:${HOME}
+      - /tmp:/tmp
+      - /etc/passwd:/etc/passwd:ro
+      - /etc/group:/etc/group:ro
+      - /etc/localtime:/etc/localtime:ro
+      # GPU and webcam devices, including a loopback camera created after
+      # the container started. The cgroup rules allow only these two kinds.
+      - /dev:/dev
+    device_cgroup_rules:
+      - "c 81:* rmw" # video4linux
+      - "c 226:* rmw" # DRI render nodes
+    stop_grace_period: 10s

@@ -31,6 +31,7 @@ type rdpOptions struct {
 	password      string
 	width, height int
 	configPath    string
+	uploadPath    string
 	trustChanged  bool
 }
 
@@ -50,6 +51,7 @@ type rdpEngine interface {
 	failure() rdpFailureInfo
 	sequence() (uint64, bool)
 	size() (int, int, bool)
+	resize(width, height int) bool
 	// Copies the screen as BGRX rows into dst, which grows as needed, with
 	// the mouse pointer drawn in when cursor is set.
 	snapshot(dst []byte, cursor bool) ([]byte, int, int, uint64, bool)
@@ -97,6 +99,7 @@ func (c rdpConfig) directOptions(trust bool) (rdpOptions, error) {
 }
 
 var errNotConnected = errors.New("Windows is not connected")
+var errSessionTaken = errors.New("another connection took over the Windows session")
 
 type directSession struct {
 	ctx context.Context
@@ -108,8 +111,12 @@ type directSession struct {
 	waiting   bool   // no retry is coming: only a reconnect request connects
 	// The last attempt failed on a changed certificate.
 	certificateChanged bool
+	sessionTaken       bool
 	host               string
 	user               string
+	target             rdpTarget
+	resolution         resolutionPreference
+	uploadDir          string
 	// A reconnect asked for: whether to trust a changed certificate, and who
 	// waits for the outcome.
 	trustNext bool
@@ -202,6 +209,7 @@ func (d *directSession) run() {
 		d.mu.Lock()
 		d.problem, d.waiting = problem, !retry
 		d.certificateChanged = errors.Is(err, errCertificateChanged)
+		d.sessionTaken = errors.Is(err, errSessionTaken)
 		d.mu.Unlock()
 		if !retry {
 			d.wait(0)
@@ -240,6 +248,24 @@ func (d *directSession) attempt() (connected bool, err error, retry bool) {
 		answer(err)
 		return false, err, false
 	}
+	target := config.target()
+	d.mu.Lock()
+	preference := d.resolution
+	d.mu.Unlock()
+	if preference.target == target && preference.size.Width != 0 {
+		options.width, options.height = preference.size.Width, preference.size.Height
+	}
+	uploadDir, uploadErr := os.MkdirTemp("", "wincontrol-upload-")
+	if uploadErr == nil {
+		defer os.RemoveAll(uploadDir)
+		uploadErr = os.Mkdir(filepath.Join(uploadDir, "files"), 0o700)
+	}
+	if uploadErr == nil {
+		options.uploadPath = filepath.Join(uploadDir, "files")
+	} else {
+		log.Printf("RDP: uploads unavailable: %v", uploadErr)
+		uploadDir = ""
+	}
 	engine, err := openRDP(options)
 	if err != nil {
 		answer(err)
@@ -252,7 +278,8 @@ func (d *directSession) attempt() (connected bool, err error, retry bool) {
 		answer(d.ctx.Err())
 		return false, d.ctx.Err(), false
 	}
-	d.engine, d.host, d.user = engine, options.host, options.user
+	d.engine, d.host, d.user, d.target = engine, options.host, options.user, target
+	d.uploadDir = uploadDir
 	d.mu.Unlock()
 	log.Printf("RDP: connecting to %s as %s", config.host, config.user)
 	connected = engine.connect()
@@ -275,6 +302,7 @@ func (d *directSession) attempt() (connected bool, err error, retry bool) {
 	info := engine.failure()
 	d.mu.Lock()
 	d.engine, d.connected = nil, false
+	d.uploadDir = ""
 	superseded := len(d.replies) > 0
 	if superseded && !connected {
 		// Whoever asked for this attempt now waits for the next one.
@@ -324,7 +352,7 @@ func describeRDPEnd(info rdpFailureInfo, connected bool, o rdpOptions) (error, b
 	if connected {
 		switch info.errorInfo {
 		case 0x5: // ERRINFO_DISCONNECTED_BY_OTHERCONNECTION
-			return errors.New("another connection took over the Windows session"), false
+			return errSessionTaken, false
 		case 0x1, 0xB: // ERRINFO_RPC_INITIATED_DISCONNECT(_BYUSER)
 			return errors.New("the Windows session was disconnected from Windows"), false
 		case 0x2, 0xC: // ERRINFO_RPC_INITIATED_LOGOFF, ERRINFO_LOGOFF_BY_USER
@@ -344,11 +372,19 @@ func describeRDPEnd(info rdpFailureInfo, connected bool, o rdpOptions) (error, b
 
 // Starts the connection again and waits for the outcome.
 func (d *directSession) reconnect(ctx context.Context, trust bool) error {
+	return d.reconnectAtResolution(ctx, trust, nil)
+}
+
+func (d *directSession) reconnectAtResolution(ctx context.Context, trust bool, preference *resolutionPreference) error {
 	reply := make(chan error, 1)
 	d.mu.Lock()
 	if d.ctx.Err() != nil {
 		d.mu.Unlock()
 		return d.ctx.Err()
+	}
+	previous := d.resolution
+	if preference != nil {
+		d.resolution = *preference
 	}
 	d.replies = append(d.replies, reply)
 	d.trustNext = d.trustNext || trust
@@ -358,12 +394,29 @@ func (d *directSession) reconnect(ctx context.Context, trust bool) error {
 		e.stop()
 	}
 	d.signal()
+	var err error
 	select {
-	case err := <-reply:
-		return err
+	case err = <-reply:
 	case <-ctx.Done():
-		return ctx.Err()
+		err = ctx.Err()
 	}
+	if err == nil && preference != nil {
+		width, height, ok := d.size()
+		switch {
+		case !ok:
+			err = errNotConnected
+		case (desktopResolution{width, height}) != preference.size:
+			err = fmt.Errorf("Windows connected at %d × %d", width, height)
+		}
+	}
+	if err != nil && preference != nil {
+		d.mu.Lock()
+		if d.resolution == *preference {
+			d.resolution = previous
+		}
+		d.mu.Unlock()
+	}
+	return err
 }
 
 type directState struct {
@@ -373,6 +426,7 @@ type directState struct {
 	Waiting bool `json:"waiting,omitempty"`
 	// The problem is a changed certificate.
 	CertificateChanged bool   `json:"certificateChanged,omitempty"`
+	SessionTaken       bool   `json:"sessionTaken,omitempty"`
 	Host               string `json:"host,omitempty"`
 	User               string `json:"user,omitempty"`
 	Width              int    `json:"width,omitempty"`
@@ -381,7 +435,11 @@ type directState struct {
 
 func (d *directSession) state() directState {
 	d.mu.Lock()
-	s := directState{Connected: d.connected, Problem: d.problem, Waiting: d.waiting && !d.connected, CertificateChanged: d.certificateChanged && !d.connected, Host: d.host, User: d.user}
+	s := directState{
+		Connected: d.connected, Problem: d.problem, Waiting: d.waiting && !d.connected,
+		CertificateChanged: d.certificateChanged && !d.connected, SessionTaken: d.sessionTaken && !d.connected,
+		Host: d.host, User: d.user,
+	}
 	e := d.engine
 	d.mu.Unlock()
 	if s.Connected && e != nil {

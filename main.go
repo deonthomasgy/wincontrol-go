@@ -30,6 +30,7 @@ Commands
   status                       Show the RDP window and its size
   reconnect [--trust-new-certificate]
                                Start the RDP connection again
+  upload FILE                  Make a file available in the Windows Uploads drive
   shot [--details] FILE        Save a JPEG, PNG, or lossless WebP and optionally print Mirage details
   find REGEX [REGEX...]        Find matching words or lines in a fresh screenshot
   wait [--shot FILE] REGEX     Wait for matching text and optionally save that frame
@@ -352,6 +353,11 @@ func run(ctx context.Context, args []string) error {
 		}
 		direct = directMode(mode)
 	}
+	if !direct {
+		if _, err := exec.LookPath("docker"); err != nil {
+			return errors.New("bridge mode (mode = bridge, --container or --display) needs the docker CLI, which this system lacks; the wincontrol container supports only the built-in RDP connection")
+		}
+	}
 	if action == "stream" {
 		return serveVideo(ctx, b, direct, *timeout, global.Args()[1:])
 	}
@@ -361,6 +367,21 @@ func run(ctx context.Context, args []string) error {
 		if service, err = newServiceClient(*viewer, b); err != nil {
 			return err
 		}
+	}
+	if action == "upload" {
+		if !direct {
+			return errors.New("upload requires the built-in RDP connection")
+		}
+		if global.NArg() != 2 {
+			return errors.New("usage: wincontrol upload FILE")
+		}
+		ctx, cancel := context.WithTimeout(ctx, *timeout)
+		defer cancel()
+		path, err := service.upload(ctx, global.Arg(1))
+		if err == nil {
+			fmt.Println(path)
+		}
+		return err
 	}
 	if action == "reconnect" {
 		options := flag.NewFlagSet(action, flag.ContinueOnError)

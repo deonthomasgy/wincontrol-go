@@ -25,7 +25,8 @@ type rdpConfig struct {
 	options []string
 	// direct: wincontrol connects itself. bridge: FreeRDP runs in the bridge
 	// container. Empty means direct when this build includes FreeRDP.
-	mode string
+	mode      string
+	profileID string
 }
 
 func rdpConfigPath() (string, error) {
@@ -143,6 +144,9 @@ func loadRDPConfig() (rdpConfig, error) {
 	// specific gives a password.
 	if c.password == "" {
 		c.password = os.Getenv("WINDOWS_RDP_PASSWORD")
+	}
+	if err := applyActiveHost(&c); err != nil {
+		return c, err
 	}
 	// FreeRDP reads one argument per line.
 	for _, value := range append([]string{c.host, c.user, c.domain, c.password, c.image, c.size}, c.options...) {
