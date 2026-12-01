@@ -1,6 +1,6 @@
 # wincontrol
 
-A Go CLI and live viewer for a Windows desktop, run from Linux. wincontrol is itself an RDP client, built on the FreeRDP library: `wincontrol stream` connects to Windows, keeps the connection up, and serves the desktop to browsers, while the other commands click, type and take screenshots through it. See [Connecting to Windows](#connecting-to-windows).
+A Go CLI and browser viewer for controlling Windows and Linux desktops from Linux. The stream service connects to Windows with FreeRDP or to Linux with VNC over SSH. Both use the same viewer, input commands, screenshots, OCR, and virtual webcam.
 
 It can instead drive the FreeRDP window of a Docker bridge container, as earlier versions did. That bridge needs FreeRDP visible on its X display, `xdotool`, ImageMagick `import`, Tesseract, and GNU `timeout`.
 
@@ -14,7 +14,7 @@ go build -o "$HOME/.local/bin/wincontrol" .
 wincontrol status
 ```
 
-The binary then needs the FreeRDP 3 libraries (`libfreerdp3-3`, `libfreerdp-client3-3`, `libwinpr3-3`) wherever it runs. `go build -tags nofreerdp`, or a build with cgo disabled, makes a wincontrol without them that only drives a bridge container. The stream service also needs host FFmpeg to send video from its own connection.
+The binary then needs the FreeRDP 3 libraries (`libfreerdp3-3`, `libfreerdp-client3-3`, `libwinpr3-3`) wherever it runs. `go build -tags nofreerdp`, or a build with cgo disabled, makes a wincontrol without them that supports VNC over SSH and the RDP bridge container. The stream service also needs host FFmpeg to send video from its own connection.
 
 Text recognition (`find`, `wait`, `--wait-for`) uses the host's Tesseract (`sudo apt install tesseract-ocr`), or the bridge container's when the host has none. WebP screenshots use the host's ImageMagick.
 
@@ -38,7 +38,7 @@ The container:
 - mounts `/dev` and may use only video4linux and DRI devices, so a loopback camera created later is picked up;
 - restarts with Docker, at boot included. Give the password with `password-file` in the settings: the container does not see your shell's environment.
 
-The container supports only wincontrol's own RDP connection: `mode = bridge`, `--container` and `--display` need the docker CLI and do not work there.
+The container supports direct RDP and VNC over SSH. `mode = bridge`, `--container` and `--display` need the docker CLI and do not work there.
 
 Stopping the wrapper (Ctrl-C, or an agent's command timeout) stops the command in the container. An agent should still pass a `--timeout` shorter than its own limit, because a killed wrapper cannot pass anything on.
 
@@ -131,7 +131,7 @@ Without a working GPU path, WinControl falls back to software and logs the reaso
 
 ## Browser input
 
-The viewer scales the desktop to fill the window and keeps its shape. **100%** shows one desktop pixel per CSS pixel, and smaller windows then scroll to reveal the rest of the desktop; **Fit** returns to the scaled view. The browser remembers the choice.
+The viewer scales the desktop to fill the window and keeps its shape. **1:1** displays one remote desktop pixel per CSS pixel. At 100% browser zoom, a 1920 × 1080 desktop spans the width of a 1920-point Mac display, including on Retina. Smaller windows scroll. Choose **Fit** to see the entire desktop at once. The browser remembers the choice.
 
 To control the desktop, run this on the WinControl host, using the viewer address you open in your browser:
 
@@ -148,7 +148,7 @@ Two mouse options sit beside the View and Control switch, and each browser remem
 
 The link grants input access to its holder. The service uses HTTP on the configured LAN listener. Use a trusted network or a protected tunnel. Input travels over one WebSocket per viewer and runs in the order sent. Clicks are rejected if the desktop dimensions have changed since the displayed frame. After a failed input, the viewer shows the reason and the server discards whatever that viewer sent before it saw the failure. A viewer that disconnects during a drag releases the mouse button.
 
-Use **Resolution** in the viewer to change the Windows desktop itself. Choose a preset, enter dimensions, or select **Match this window**. If Windows cannot resize the live session, **Apply and reconnect** requests the size at connection time. WinControl remembers the last applied size for that target while the service runs. Edit a saved host's resolution to set its default across service restarts.
+Use **Resolution** in the viewer to change the remote desktop itself. Choose a preset, enter dimensions, or select **Match this window**. If Windows cannot resize the live session, **Apply and reconnect** requests the size at connection time. WinControl remembers the last applied size for that target while the service runs. Edit a saved host's resolution to set its default across service restarts.
 
 If another RDP client takes over the session, click **Take over session** on the waiting screen to reclaim it using the configured account. It can disconnect the other client. To select a resolution before reclaiming the session, use **Resolution** and choose **Apply and take over**.
 
@@ -164,9 +164,42 @@ WinControl redirects an isolated **Uploads** drive into its built-in RDP connect
 
 ## Saved hosts
 
-Open **Saved hosts** from the viewer to add, edit, search, and connect to Windows hosts. Each profile saves its address (including an optional port), username, domain, password, and resolution. Profiles are stored in a private hosts.json beside rdp.conf. Connecting selects that profile for subsequent reconnects and service restarts, overriding the connection credentials from rdp.conf and environment variables. The service shares one connection across viewers, so switching hosts changes everyone’s desktop. Profile management requires the private control link and the built-in FreeRDP connection.
+Open **Saved hosts** from the viewer to add, edit, search, and connect to Windows and Linux hosts. Select **Windows · RDP** or **Linux · VNC over SSH** in the **Connection** field. Existing profiles use RDP. Each profile stores its connection type, address, username, and optional resolution. Windows profiles also store the domain and RDP password. Linux profiles use the SSH login and an optional VNC password. Profiles are stored in a private hosts.json beside rdp.conf. Connecting selects that profile for subsequent reconnects and service restarts, overriding the connection credentials from rdp.conf and environment variables. The service shares one connection across viewers, so switching hosts changes everyone’s desktop. Profile management requires the private control link and a direct stream service.
 
-**Scan network** checks a private IPv4 subnet of /24 or smaller from the WinControl server. It checks port 3389 with up to 64 concurrent probes and confirms an RDP response. A typical scan completes within four seconds. Choose **Add host** on a result to enter its credentials and save it.
+**Scan network** checks a private IPv4 subnet of /24 or smaller from the WinControl server. Select RDP to check port 3389 or SSH to check port 22. An SSH result identifies a candidate Linux host. Its loopback VNC listener is checked when you connect. The scan uses up to 64 concurrent probes. A typical scan completes within four seconds. Choose **Add host** on a result to enter its credentials and save it.
+
+## Connecting to Linux
+
+In **Saved hosts**, choose **Linux · VNC over SSH**. Enter the SSH hostname or IP address, the SSH username, and the VNC port on the remote machine (default 5900). The optional port in the **SSH address** field is the SSH port. A VNC password, when required, belongs in the separate **VNC password** field.
+
+WinControl uses OpenSSH as the account running the stream service. Confirm that account can sign in with a key or agent and has verified the SSH host key in its known-hosts file. The Docker image includes the SSH client and Compose mounts the service user's home directory. An agent-only key also needs its agent socket and `SSH_AUTH_SOCK` in the container.
+
+For example, with x11vnc serving the Linux console on remote loopback, check the SSH login from the WinControl host:
+
+```sh
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes box@192.168.97.90 true
+```
+
+Alternatively, configure the service in `~/.config/wincontrol/rdp.conf`:
+
+```
+mode = vnc
+host = 192.168.97.90
+user = box
+vnc-port = 5900
+# Optional if the VNC server requires a password. Use a mode-0600 file.
+password-file = ~/.config/wincontrol/vnc-password
+# Optional. Omitting size keeps the current console size.
+size = 1536x960
+```
+
+The browser defaults to **Video: Lossless** for Linux. It receives the VNC desktop’s original RGB values and updates only the region that changed. Choose **1:1** to see those pixels at their native size. **Fit** resizes the picture to the window. The Video button also offers compressed video for high-motion content or slower links.
+
+The service connects to the remote loopback listener through an SSH tunnel. It supports RFB 3.3, 3.7 and 3.8, shared sessions, and classic VNC password authentication. A saved, selected profile overrides the settings file.
+
+- **Resolution** selects an existing XRandR mode on the X display accessible to the SSH account (`DISPLAY`, default `:0`). It changes the console for everyone viewing that display.
+- **Sound** streams the default playback monitor over SSH. The desktop account needs `pactl` and `parec` with a PulseAudio or PipeWire-Pulse server. WinControl tries to start PulseAudio on demand when the default sink is unavailable.
+- **Upload file** and `wincontrol upload FILE` save files in the SSH user's `~/Uploads` directory and return the absolute remote path. Files persist after disconnect. Existing files are preserved.
 
 ## Connecting to Windows
 

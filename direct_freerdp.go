@@ -20,13 +20,13 @@ import (
 const freerdpBuiltIn = true
 
 // One RDP connection made with libfreerdp.
-type freerdpEngine struct {
+type freedesktopEngine struct {
 	// Read-held by every call into the session, write-held to free it.
 	mu sync.RWMutex
 	s  *C.wc_session
 }
 
-func openRDP(o rdpOptions) (rdpEngine, error) {
+func openRDP(o rdpOptions) (desktopEngine, error) {
 	strings := []*C.char{C.CString(o.host), C.CString(o.user), C.CString(o.domain), C.CString(o.password), C.CString(o.configPath), C.CString(o.uploadPath)}
 	defer func() {
 		for _, s := range strings {
@@ -54,22 +54,26 @@ func openRDP(o rdpOptions) (rdpEngine, error) {
 	if s == nil {
 		return nil, errors.New("FreeRDP could not set up a connection")
 	}
-	return &freerdpEngine{s: s}, nil
+	return &freedesktopEngine{s: s}, nil
 }
 
-func (e *freerdpEngine) connect() bool {
+func (e *freedesktopEngine) connect() bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return C.wc_connect(e.s) == 1
+	if C.wc_connect(e.s) != 1 {
+		return false
+	}
+	C.wc_synchronize(e.s, 0)
+	return true
 }
 
-func (e *freerdpEngine) loop() {
+func (e *freedesktopEngine) loop() {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	C.wc_loop(e.s)
 }
 
-func (e *freerdpEngine) stop() {
+func (e *freedesktopEngine) stop() {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	if e.s != nil {
@@ -77,26 +81,26 @@ func (e *freerdpEngine) stop() {
 	}
 }
 
-func (e *freerdpEngine) close() {
+func (e *freedesktopEngine) close() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	C.wc_free(e.s)
 	e.s = nil
 }
 
-func (e *freerdpEngine) failure() rdpFailureInfo {
+func (e *freedesktopEngine) end(connected bool, o rdpOptions) (error, bool) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	code := uint32(C.wc_last_error(e.s))
-	return rdpFailureInfo{
+	return describeRDPEnd(rdpFailureInfo{
 		code:               code,
 		name:               C.GoString(C.wc_error_name(C.uint32_t(code))),
 		errorInfo:          uint32(C.wc_error_info(e.s)),
 		certificateChanged: C.wc_certificate_changed(e.s) != 0,
-	}
+	}, connected, o)
 }
 
-func (e *freerdpEngine) sequence() (uint64, bool) {
+func (e *freedesktopEngine) sequence() (uint64, bool) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	if e.s == nil {
@@ -105,7 +109,7 @@ func (e *freerdpEngine) sequence() (uint64, bool) {
 	return uint64(C.wc_sequence(e.s)), true
 }
 
-func (e *freerdpEngine) snapshot(dst []byte, cursor bool) ([]byte, int, int, uint64, bool) {
+func (e *freedesktopEngine) snapshot(dst []byte, cursor bool) ([]byte, int, int, uint64, bool) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	if e.s == nil {
@@ -133,19 +137,19 @@ func (e *freerdpEngine) snapshot(dst []byte, cursor bool) ([]byte, int, int, uin
 	}
 }
 
-func (e *freerdpEngine) mouse(flags uint16, x, y int) bool {
+func (e *freedesktopEngine) mouse(flags uint16, x, y int) bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.s != nil && C.wc_mouse(e.s, C.uint16_t(flags), C.uint16_t(x), C.uint16_t(y)) == 1
 }
 
-func (e *freerdpEngine) resize(width, height int) bool {
+func (e *freedesktopEngine) resize(width, height int) bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.s != nil && C.wc_resize(e.s, C.uint32_t(width), C.uint32_t(height)) == 1
 }
 
-func (e *freerdpEngine) audio(dst []byte, position *uint64) (int, audioFormat) {
+func (e *freedesktopEngine) audio(dst []byte, position *uint64) (int, audioFormat) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	if e.s == nil || len(dst) == 0 {
@@ -159,7 +163,7 @@ func (e *freerdpEngine) audio(dst []byte, position *uint64) (int, audioFormat) {
 	return int(n), audioFormat{uint32(rate), uint16(channels), uint16(bits)}
 }
 
-func (e *freerdpEngine) key(down bool, scancode uint32) bool {
+func (e *freedesktopEngine) key(down bool, scancode uint32) bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	d := C.int(0)
@@ -169,7 +173,7 @@ func (e *freerdpEngine) key(down bool, scancode uint32) bool {
 	return e.s != nil && C.wc_key(e.s, d, C.uint32_t(scancode)) == 1
 }
 
-func (e *freerdpEngine) unicode(down bool, code uint16) bool {
+func (e *freedesktopEngine) unicode(down bool, code uint16) bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	d := C.int(0)
@@ -179,13 +183,7 @@ func (e *freerdpEngine) unicode(down bool, code uint16) bool {
 	return e.s != nil && C.wc_unicode(e.s, d, C.uint16_t(code)) == 1
 }
 
-func (e *freerdpEngine) synchronize(flags uint32) bool {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	return e.s != nil && C.wc_synchronize(e.s, C.uint32_t(flags)) == 1
-}
-
-func (e *freerdpEngine) size() (int, int, bool) {
+func (e *freedesktopEngine) size() (int, int, bool) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	if e.s == nil {
@@ -199,22 +197,25 @@ func (e *freerdpEngine) size() (int, int, bool) {
 	return int(width), int(height), true
 }
 
-func (e *freerdpEngine) pause() bool {
+func (e *freedesktopEngine) pause() bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.s != nil && C.wc_pause(e.s) == 1
 }
 
-func (e *freerdpEngine) capsLock() bool {
+func (e *freedesktopEngine) capsLock() bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.s != nil && C.wc_led_flags(e.s)&0x04 != 0
 }
 
-func (e *freerdpEngine) toggleCaps() {
+func (e *freedesktopEngine) toggleCaps() {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	if e.s != nil {
 		C.wc_toggle_caps(e.s)
 	}
 }
+
+func (e *freedesktopEngine) sendKey(name string, held []uint32) error { return sendRDPKey(e, name, held) }
+func (e *freedesktopEngine) typeRune(r rune) error                    { return typeRDPRune(e, r) }

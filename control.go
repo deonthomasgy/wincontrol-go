@@ -481,7 +481,7 @@ func (c *desktopControl) apply(parent context.Context, input desktopInput) strin
 		return "The drag has ended. Start a new one."
 	}
 	v.mu.Lock()
-	live := time.Since(v.lastFrame) < 3*time.Second && (len(v.readers) > 0 || len(v.gpu) > 0)
+	live := time.Since(v.lastFrame) < 3*time.Second && (len(v.readers) > 0 || len(v.gpu) > 0 || v.pixelReaders > 0)
 	v.mu.Unlock()
 	if !live {
 		if drag {
@@ -536,7 +536,7 @@ func (c *desktopControl) apply(parent context.Context, input desktopInput) strin
 		return "Desktop resized. Click the current frame."
 	}
 	if err != nil {
-		return "Desktop input failed. Check the RDP connection."
+		return "Desktop input failed. Check the desktop connection."
 	}
 	return ""
 }

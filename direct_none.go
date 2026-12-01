@@ -6,6 +6,6 @@ import "errors"
 
 const freerdpBuiltIn = false
 
-func openRDP(rdpOptions) (rdpEngine, error) {
+func openRDP(rdpOptions) (desktopEngine, error) {
 	return nil, errors.New("this wincontrol was built without FreeRDP (cgo disabled or build tag nofreerdp)")
 }

@@ -9,7 +9,7 @@ import (
 )
 
 type resolutionTestEngine struct {
-	rdpEngine
+	desktopEngine
 	resolution desktopResolution
 	allowed    bool
 }

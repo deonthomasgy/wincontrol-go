@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WinControl · RDP desktop</title>
+<title>WinControl · Remote desktop</title>
 <style>
 * { box-sizing: border-box }
 [hidden] { display:none !important }
@@ -41,7 +41,9 @@ body[data-stale] #mode #control[aria-pressed=true] { background:#3a2f16; color:#
 main { position:relative; display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr); min-width:0; min-height:0 }
 #stage { display:flex; overflow:auto; padding:12px; min-width:0; min-height:0 }
 body[data-zoom=fit] #stage { overflow:hidden }
+body[data-zoom=actual] #stage { padding:0 }
 #screen { display:block; flex:none; margin:auto; max-width:none; max-height:none; user-select:none; border-radius:3px; outline:2px solid transparent; outline-offset:2px; box-shadow:0 0 0 1px #2a323b, 0 24px 60px #0008 }
+body[data-zoom=actual] #screen, #screen[data-enlarged] { image-rendering:pixelated }
 #screen[width="0"] { visibility:hidden }
 body[data-input] #screen { outline-color:#ffb224 }
 body[data-stale] #screen { filter:grayscale(1) brightness(.35) }
@@ -93,7 +95,7 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
 </style>
 <header>
 <div id="session">
-  <h1><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>RDP desktop</h1>
+  <h1><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span id="desktop-title">Remote desktop</span></h1>
   <span id="status" role="status">Connecting…</span>
   <div id="metrics">
     <span id="fps" title="Frames sent in the last second. An idle desktop refreshes once per second.">— fps</span>
@@ -104,11 +106,11 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
   <a href="/hosts" style="color:inherit;padding:.6rem">Saved hosts</a>
   <div class="segments" role="group" aria-label="Zoom">
     <button type="button" id="zoom-fit" title="Scale the desktop to fill the window">Fit</button>
-    <button type="button" id="zoom-actual" title="One desktop pixel per screen pixel">100%</button>
+    <button type="button" id="zoom-actual" title="Show the remote desktop at its full logical size">1:1</button>
   </div>
   <button type="button" id="video-mode" hidden title="Changes only sends a frame when the desktop changes and a few a second otherwise: the least bandwidth. Every frame sends all frames with a full image each second: more bandwidth, slightly less host CPU."></button>
   <button type="button" id="shot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>Screenshot</button>
-  <button type="button" id="reconnect" hidden title="Start the RDP connection to Windows again. Programs on the desktop keep running."><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-13.7 5.7M4 12a8 8 0 0 1 13.7-5.7"/><path d="M18 3v4h-4M6 21v-4h4"/></svg><span>Reconnect</span></button>
+  <button type="button" id="reconnect" hidden title="Restart the desktop connection. Programs on the desktop keep running."><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-13.7 5.7M4 12a8 8 0 0 1 13.7-5.7"/><path d="M18 3v4h-4M6 21v-4h4"/></svg><span>Reconnect</span></button>
   <button type="button" id="resolution" hidden>Resolution</button>
   <button type="button" id="upload" hidden>Upload file</button>
   <button type="button" id="sound" aria-pressed="false" hidden>Sound off</button>
@@ -127,15 +129,15 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
 </div>
 </header>
 <main>
-  <div id="stage"><img id="screen" alt="Windows remote desktop" draggable="false"></div>
+  <div id="stage"><img id="screen" alt="Remote desktop" draggable="false"></div>
   <div id="waiting" hidden>
     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-13.7 5.7M4 12a8 8 0 0 1 13.7-5.7"/><path d="M18 3v4h-4M6 21v-4h4"/></svg>
     <h2 id="waiting-title"></h2>
     <p id="waiting-text"></p>
-    <button type="button" id="waiting-reconnect" hidden>Reconnect RDP</button>
+    <button type="button" id="waiting-reconnect" hidden>Reconnect</button>
   </div>
 </main>
-<textarea id="keyboard" aria-label="Type on the Windows desktop" tabindex="-1" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+<textarea id="keyboard" aria-label="Type on the remote desktop" tabindex="-1" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
 <div id="toast"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10.3 3.9L2.4 17.5a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg><span id="feedback" role="alert"></span></div>
 <dialog id="capture" aria-labelledby="capture-title">
   <div class="dialog-head">
@@ -158,7 +160,7 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
   </div>
 </dialog>
 <dialog id="resolution-dialog" aria-labelledby="resolution-title">
-  <div class="dialog-head"><h2 id="resolution-title">Windows resolution</h2></div>
+  <div class="dialog-head"><h2 id="resolution-title">Desktop resolution</h2></div>
   <form id="resolution-form">
     <div class="dialog-body">
       <p id="resolution-current"></p>
@@ -187,13 +189,13 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
   </form>
 </dialog>
 <dialog id="upload-dialog" aria-labelledby="upload-title">
-  <div class="dialog-head"><h2 id="upload-title">Upload to Windows</h2></div>
+  <div class="dialog-head"><h2 id="upload-title">Upload file</h2></div>
   <form id="upload-form">
     <div class="dialog-body">
       <label>File<input id="upload-file" type="file" required></label>
       <progress id="upload-progress" aria-label="Upload progress" max="1" hidden></progress>
       <p id="upload-message" role="status"></p>
-      <label id="upload-result" hidden>Copy this path into Windows File Explorer
+      <label id="upload-result" hidden>Remote file path
         <input id="upload-path" type="text" readonly>
       </label>
     </div>
@@ -211,65 +213,95 @@ const fps = document.querySelector('#fps')
 const lastSent = document.querySelector('#last-sent')
 const streamID = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
 const clock = new Intl.DateTimeFormat(undefined, {hour:'2-digit', minute:'2-digit', second:'2-digit', fractionalSecondDigits:3})
+function frameReader(body) {
+  const reader = body.getReader()
+  let chunk = new Uint8Array(0)
+  return async function fill(target) {
+    let offset = 0
+    while (offset < target.length) {
+      if (!chunk.length) {
+        const {value, done} = await reader.read()
+        if (done) throw Error('Stream ended')
+        chunk = value
+      }
+      const count = Math.min(chunk.length, target.length - offset)
+      target.set(chunk.subarray(0, count), offset)
+      chunk = chunk.subarray(count)
+      offset += count
+    }
+  }
+}
 // Each browser frame has a four-byte big-endian JPEG length. Decode complete
 // frames immediately and keep only the newest one pending during a slow decode.
 async function showDesktop(canvas) {
   const pixels = canvas.getContext('2d', {alpha:false})
-  while (true) {
-    const controller = new AbortController()
-    let pending = null
-    let painting = false
-    async function paint() {
-      painting = true
-      try {
-        while (pending && !controller.signal.aborted) {
-          const jpeg = new Blob([pending], {type:'image/jpeg'})
-          pending = null
-          const bitmap = await createImageBitmap(jpeg)
-          try {
-            if (controller.signal.aborted) return
-            if (canvas.width !== bitmap.width) canvas.width = bitmap.width
-            if (canvas.height !== bitmap.height) canvas.height = bitmap.height
-            pixels.drawImage(bitmap, 0, 0)
-          } finally { bitmap.close() }
-        }
-      } catch { controller.abort() }
-      finally { painting = false }
-    }
+  const controller = new AbortController()
+  restartVideo = () => controller.abort()
+  let pending = null
+  let painting = false
+  async function paint() {
+    painting = true
     try {
-      const response = await fetch('/frames?stream=' + streamID, {signal:controller.signal})
-      if (!response.ok || !response.body) throw Error('Stream unavailable')
-      const reader = response.body.getReader()
-      let chunk = new Uint8Array(0)
-      async function fill(target) {
-        let offset = 0
-        while (offset < target.length) {
-          if (!chunk.length) {
-            const {value, done} = await reader.read()
-            if (done) throw Error('Stream ended')
-            chunk = value
-          }
-          const count = Math.min(chunk.length, target.length - offset)
-          target.set(chunk.subarray(0, count), offset)
-          chunk = chunk.subarray(count)
-          offset += count
-        }
+      while (pending && !controller.signal.aborted) {
+        const jpeg = new Blob([pending], {type:'image/jpeg'})
+        pending = null
+        const bitmap = await createImageBitmap(jpeg)
+        try {
+          if (controller.signal.aborted) return
+          if (canvas.width !== bitmap.width) canvas.width = bitmap.width
+          if (canvas.height !== bitmap.height) canvas.height = bitmap.height
+          pixels.drawImage(bitmap, 0, 0)
+        } finally { bitmap.close() }
       }
-      const header = new Uint8Array(4)
-      const length = new DataView(header.buffer)
-      while (!controller.signal.aborted) {
-        await fill(header)
-        const size = length.getUint32(0)
-        if (!size || size > 64 * 1024 * 1024) throw Error('Invalid frame size')
-        const frame = new Uint8Array(size)
-        await fill(frame)
-        pending = frame
-        if (!painting) void paint()
-      }
-    } catch { /* Reconnect after capture or network interruptions. */ }
-    finally { controller.abort() }
-    await new Promise(resolve => setTimeout(resolve, 500))
+    } catch { controller.abort() }
+    finally { painting = false }
   }
+  try {
+    const response = await fetch('/frames?stream=' + streamID, {signal:controller.signal})
+    if (!response.ok || !response.body) throw Error('Stream unavailable')
+    const fill = frameReader(response.body)
+    const header = new Uint8Array(4)
+    const length = new DataView(header.buffer)
+    while (!controller.signal.aborted) {
+      await fill(header)
+      const size = length.getUint32(0)
+      if (!size || size > 64 * 1024 * 1024) throw Error('Invalid frame size')
+      const frame = new Uint8Array(size)
+      await fill(frame)
+      pending = frame
+      if (!painting) void paint()
+    }
+  } catch { /* Reconnect after capture or network interruptions. */ }
+  finally { controller.abort() }
+}
+// VNC sends opaque RGBA patches in order. Each connection begins with a
+// complete image. The browser decompresses the HTTP stream as it arrives.
+async function playPixels(canvas) {
+  const controller = new AbortController()
+  restartVideo = () => controller.abort()
+  try {
+    const response = await fetch('/pixels?stream=' + streamID, {signal:controller.signal})
+    if (!response.ok || !response.body) return
+    const fill = frameReader(response.body)
+    const header = new Uint8Array(12)
+    const view = new DataView(header.buffer)
+    const ctx = canvas.getContext('2d', {alpha:false})
+    while (!controller.signal.aborted) {
+      await fill(header)
+      const width = view.getUint16(0), height = view.getUint16(2)
+      const x = view.getUint16(4), y = view.getUint16(6)
+      const w = view.getUint16(8), h = view.getUint16(10)
+      if (!width || !height || width > 8192 || height > 8192 || x+w > width || y+h > height) throw Error('Invalid framebuffer update')
+      if (!w || !h) continue
+      const patch = new ImageData(w, h)
+      await fill(patch.data)
+      if (controller.signal.aborted) return
+      if (canvas.width !== width) canvas.width = width
+      if (canvas.height !== height) canvas.height = height
+      ctx.putImageData(patch, x, y)
+    }
+  } catch { /* A fresh stream restores the full framebuffer. */ }
+  finally { controller.abort() }
 }
 // Hardware video is fragmented MP4 with one frame per fragment, played through
 // Media Source Extensions, which also work on plain-HTTP LAN addresses. The
@@ -278,18 +310,27 @@ async function showDesktop(canvas) {
 // Resolves to 'played', 'retry' (the desktop or server is away), 'failed'
 // (video arrived and none was shown), or 'unsupported'.
 const videoMode = document.querySelector('#video-mode')
-let videoChoice = ''
-try { videoChoice = localStorage.getItem('video') || '' } catch { /* The server default applies. */ }
-if (videoChoice !== 'full' && videoChoice !== 'diff') videoChoice = ''
+let vncVideo = false
+function savedVideoChoice() {
+  let mode
+  try { mode = localStorage.getItem(vncVideo ? 'vnc-video' : 'video') } catch {}
+  if (mode === 'diff' || mode === 'full') return mode
+  return vncVideo ? 'lossless' : ''
+}
+let videoChoice = savedVideoChoice()
 let restartVideo = () => {}
 function showVideoMode(mode) {
   videoMode.dataset.mode = mode
-  videoMode.textContent = mode === 'full' ? 'Video: every frame' : 'Video: changes only'
+  const labels = {lossless:'Lossless', diff:'Changes only', full:'Every frame', jpeg:'JPEG'}
+  videoMode.textContent = 'Video: ' + labels[mode]
   videoMode.hidden = !mode
+  videoMode.title = vncVideo ? 'Switch between lossless desktop pixels and compressed video.' : 'Switch between changed frames and every frame.'
 }
 videoMode.onclick = () => {
-  videoChoice = videoMode.dataset.mode === 'full' ? 'diff' : 'full'
-  try { localStorage.setItem('video', videoChoice) } catch { /* The choice lasts for this page. */ }
+  const mode = videoMode.dataset.mode
+  if (vncVideo) videoChoice = ({lossless:'diff', diff:'full', full:'lossless', jpeg:'lossless'})[mode]
+  else videoChoice = mode === 'full' ? 'diff' : 'full'
+  try { localStorage.setItem(vncVideo ? 'vnc-video' : 'video', videoChoice) } catch {}
   showVideoMode(videoChoice)
   restartVideo()
 }
@@ -418,21 +459,31 @@ async function playHardwareVideo(canvas, mime) {
 // hardware video for this desktop or the browser repeatedly fails to show it.
 async function startDesktop(canvas) {
   const mime = 'video/mp4; codecs="avc1.42C02A"'
-  if (window.MediaSource?.isTypeSupported(mime) && HTMLVideoElement.prototype.requestVideoFrameCallback) {
-    let failures = 0
-    while (failures < 3) {
-      // A hidden tab cannot start or show video, so it proves nothing about
-      // the browser. Wait until the tab is visible.
-      while (document.hidden) await new Promise(resolve => document.addEventListener('visibilitychange', resolve, {once:true}))
+  const hardware = window.MediaSource?.isTypeSupported(mime) && HTMLVideoElement.prototype.requestVideoFrameCallback
+  let failures = 0, previousMode
+  for (;;) {
+    const mode = (vncVideo ? 'vnc-' : 'rdp-') + videoChoice
+    if (mode !== previousMode) failures = 0
+    previousMode = mode
+    if (vncVideo && videoChoice === 'lossless') {
+      showVideoMode('lossless')
+      await playPixels(canvas)
+    } else if (hardware && failures < 3) {
+      if (document.hidden) {
+        await new Promise(resolve => document.addEventListener('visibilitychange', resolve, {once:true}))
+        continue
+      }
       const result = await playHardwareVideo(canvas, mime)
-      if (result === 'unsupported') break
-      failures = result === 'failed' && !document.hidden ? failures + 1 : 0
-      await new Promise(resolve => setTimeout(resolve, result === 'played' ? 300 : 1000))
+      if (result === 'unsupported') failures = 3
+      else failures = result === 'failed' && !document.hidden ? failures + 1 : 0
+    } else {
+      showVideoMode(vncVideo ? 'jpeg' : '')
+      await showDesktop(canvas)
     }
+    await new Promise(resolve => setTimeout(resolve, 300))
   }
-  videoMode.hidden = true
-  await showDesktop(canvas)
 }
+let playbackStarted = false
 if (window.ReadableStream && window.createImageBitmap) {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 0
@@ -441,7 +492,6 @@ if (window.ReadableStream && window.createImageBitmap) {
   canvas.setAttribute('aria-label', screen.alt)
   screen.replaceWith(canvas)
   screen = canvas
-  void startDesktop(canvas)
 } else {
   const url = '/stream.mjpeg?stream=' + streamID
   screen.onerror = () => setTimeout(() => { screen.src = url + '&t=' + Date.now() }, 1500)
@@ -457,7 +507,7 @@ document.addEventListener('fullscreenchange', () => {
   full.setAttribute('aria-label', full.title)
 })
 // Fit scales the desktop to the space under the toolbar, larger or smaller,
-// keeping its shape. 100% shows one desktop pixel per CSS pixel and scrolls.
+// keeping its shape. In 1:1 the canvas or image has its intrinsic CSS size.
 const stage = document.querySelector('#stage')
 const zoomFit = document.querySelector('#zoom-fit')
 const zoomActual = document.querySelector('#zoom-actual')
@@ -465,15 +515,20 @@ let zoom = 'fit'
 try { if (localStorage.getItem('zoom') === 'actual') zoom = 'actual' } catch { /* Fit applies. */ }
 function layout() {
   const width = screen.naturalWidth ?? screen.width, height = screen.naturalHeight ?? screen.height
-  let scale = 0
-  if (zoom === 'fit' && width && height) {
-    const box = getComputedStyle(stage)
-    const roomX = stage.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight)
-    const roomY = stage.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom)
-    scale = Math.min(roomX / width, roomY / height)
+  if (zoom === 'actual' || !width || !height) {
+    screen.style.width = ''
+    screen.style.height = ''
+    screen.removeAttribute('data-enlarged')
+    return
   }
-  screen.style.width = scale > 0 ? Math.floor(width * scale) + 'px' : ''
-  screen.style.height = scale > 0 ? Math.floor(height * scale) + 'px' : ''
+  const box = getComputedStyle(stage)
+  const roomX = stage.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight)
+  const roomY = stage.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom)
+  const scale = Math.min(roomX / width, roomY / height)
+  const density = window.devicePixelRatio || 1
+  screen.toggleAttribute('data-enlarged', scale * density > 1)
+  screen.style.width = Math.round(width * scale * density) / density + 'px'
+  screen.style.height = Math.round(height * scale * density) / density + 'px'
 }
 function setZoom(value) {
   zoom = value
@@ -516,6 +571,12 @@ async function updateStatus() {
     rdpProblem = state.problem || ''
     rdpWaiting = Boolean(state.waiting)
     sessionTaken = Boolean(state.sessionTaken)
+    document.querySelector('#desktop-title').textContent = state.protocol === 'vnc' ? 'Linux desktop · VNC' : 'RDP desktop'
+    if (vncVideo !== (state.protocol === 'vnc')) {
+      vncVideo = state.protocol === 'vnc'
+      videoChoice = savedVideoChoice()
+      restartVideo()
+    }
     directRDP = Boolean(state.direct)
     rdpConnected = Boolean(state.connected)
     rdpWidth = state.width || 0
@@ -532,6 +593,10 @@ async function updateStatus() {
     showStream(false, 'Disconnected')
   }
   layout()
+  if (!playbackStarted && screen instanceof HTMLCanvasElement) {
+    playbackStarted = true
+    void startDesktop(screen)
+  }
   setTimeout(updateStatus, 1000)
 }
 updateStatus()
@@ -969,11 +1034,11 @@ function showReconnect() {
   }
   const takeover = sessionTaken ? 'Take over session' : ''
   reconnectButtons[0].querySelector('span').textContent = reconnecting ? 'Connecting…' : takeover || 'Reconnect'
-  reconnectButtons[1].textContent = reconnecting ? 'Connecting…' : takeover || 'Reconnect RDP'
+  reconnectButtons[1].textContent = reconnecting ? 'Connecting…' : takeover || 'Reconnect'
 }
 function confirmReconnect() {
   if (sessionTaken) return confirm('Take over the Windows session? This can disconnect the other RDP client.')
-  if (rdpConnected || desktopLive || !stale) return confirm('Reconnect to Windows? The desktop may be unavailable for a few seconds.')
+  if (rdpConnected || desktopLive || !stale) return confirm('Reconnect to the desktop? The desktop may be unavailable for a few seconds.')
   return true
 }
 async function rdpRequest(path, params, body) {
@@ -1019,7 +1084,7 @@ function showResolution() {
   resolutionButton.disabled = reconnecting
   document.querySelector('#resolution-current').textContent = rdpWidth && rdpHeight
     ? 'Current desktop: ' + rdpWidth + ' × ' + rdpHeight
-    : 'The selected size will be used when connecting to Windows.'
+    : 'The selected size will be used when connecting to the desktop.'
   resolutionApply.disabled = reconnecting
   if (reconnecting) resolutionApply.textContent = 'Applying…'
   else if (sessionTaken) resolutionApply.textContent = 'Apply and take over'
@@ -1104,7 +1169,7 @@ uploadButton.onclick = async () => {
   uploadResult.hidden = uploadProgress.hidden = true
   uploadClose.textContent = 'Close'
   uploadFile.disabled = uploadSend.disabled = true
-  uploadMessage.textContent = 'Checking the Windows connection…'
+  uploadMessage.textContent = 'Checking the desktop connection…'
   const controller = destinationRequest = new AbortController()
   uploadDialog.showModal()
   try {
@@ -1168,7 +1233,7 @@ uploadForm.onsubmit = event => {
     if (request.status === 201) {
       uploadPath.value = JSON.parse(request.responseText).path
       uploadResult.hidden = false
-      uploadMessage.textContent = 'Upload complete. Copy the file to a Windows folder to keep it after disconnecting.'
+      uploadMessage.textContent = uploadDestination.folder === '~/Uploads' ? 'File saved in the remote Uploads folder.' : 'Upload complete. Copy the file to a Windows folder to keep it after disconnecting.'
       uploadPath.focus()
     } else {
       uploadMessage.textContent = request.responseText.trim() || 'The upload was interrupted.'
@@ -1269,7 +1334,12 @@ async function listenToWindows(playback) {
       if (signal.aborted) return
       if (response.status === 403) {
         stopSound()
-        feedback.textContent = 'Open your private control link to listen to Windows.'
+        feedback.textContent = 'Open your private control link to listen to the desktop.'
+        return
+      }
+      if (response.status === 503) {
+        const reason = await response.text()
+        if (!signal.aborted) {stopSound(); feedback.textContent = reason.trim()}
         return
       }
       if (!response.ok || !response.body) throw new Error('Audio unavailable.')

@@ -26,6 +26,8 @@ type savedHost struct {
 	Domain      string `json:"domain"`
 	Size        string `json:"size"`
 	Password    string `json:"password,omitempty"`
+	Protocol    string `json:"protocol,omitempty"`
+	VNCPort     int    `json:"vncPort,omitempty"`
 	HasPassword bool   `json:"hasPassword,omitempty"`
 }
 type hostStore struct {
@@ -76,6 +78,12 @@ func applyActiveHost(config *rdpConfig) error {
 		if host.ID == store.Active {
 			config.host, config.user, config.domain, config.password, config.size = host.Host, host.User, host.Domain, host.Password, host.Size
 			config.profileID = host.ID
+			config.vncPort = host.VNCPort
+			if host.Protocol == "vnc" {
+				config.mode = "vnc"
+			} else if config.mode == "vnc" {
+				config.mode = "direct"
+			}
 			break
 		}
 	}
@@ -111,15 +119,15 @@ func (c *desktopControl) savedHosts(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Enter a name, address, username and valid resolution", 400)
 			return
 		}
-		if _, err := (rdpConfig{host: host.Host}).directOptions(false); err != nil {
-			http.Error(w, err.Error(), 400)
-			return
-		}
 		index := -1
 		for i, old := range store.Hosts {
 			if old.ID == host.ID {
 				index = i
-				if host.Password == "" {
+				// Older clients omit the protocol when editing an existing profile.
+				if host.Protocol == "" {
+					host.Protocol, host.VNCPort = old.Protocol, old.VNCPort
+				}
+				if host.Password == "" && (old.Protocol == "vnc") == (host.Protocol == "vnc") {
 					host.Password = old.Password
 				}
 				break
@@ -129,7 +137,20 @@ func (c *desktopControl) savedHosts(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Host profile was removed", 404)
 			return
 		}
-		if host.Password == "" {
+		if host.Protocol != "" && host.Protocol != "rdp" && host.Protocol != "vnc" {
+			http.Error(w, "Unknown desktop protocol", 400)
+			return
+		}
+		if host.Protocol == "vnc" {
+			host.Domain = ""
+		} else {
+			host.VNCPort = 0
+		}
+		if _, err := (rdpConfig{mode: host.Protocol, host: host.Host, user: host.User, vncPort: host.VNCPort, size: host.Size}).directOptions(false); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		if host.Password == "" && host.Protocol != "vnc" {
 			http.Error(w, "Enter a password", 400)
 			return
 		}
@@ -223,6 +244,15 @@ func (c *desktopControl) scanHosts(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Enter a private IPv4 subnet of /24 or smaller, such as 192.168.1.0/24", 400)
 		return
 	}
+	protocol := r.URL.Query().Get("protocol")
+	if protocol != "" && protocol != "rdp" && protocol != "vnc" {
+		http.Error(w, "Unknown desktop protocol", 400)
+		return
+	}
+	port := "3389"
+	if protocol == "vnc" {
+		port = "22"
+	}
 	prefix = prefix.Masked()
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 	defer cancel()
@@ -244,19 +274,27 @@ func (c *desktopControl) scanHosts(w http.ResponseWriter, r *http.Request) {
 			defer workers.Done()
 			defer func() { <-slots }()
 			dialer := net.Dialer{Timeout: 650 * time.Millisecond}
-			connection, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(address.String(), "3389"))
+			connection, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(address.String(), port))
 			if err != nil {
 				return
 			}
 			defer connection.Close()
 			connection.SetDeadline(time.Now().Add(650 * time.Millisecond))
-			// An X.224 connection request confirms the listener speaks RDP.
-			if _, err = connection.Write([]byte{3, 0, 0, 19, 14, 224, 0, 0, 0, 0, 0, 1, 0, 8, 0, 3, 0, 0, 0}); err != nil {
-				return
-			}
-			response := make([]byte, 11)
-			if _, err = io.ReadFull(connection, response); err != nil || response[0] != 3 || response[5] != 0xd0 {
-				return
+			if protocol == "vnc" {
+				// A loopback VNC listener is reachable only after SSH login.
+				var banner [4]byte
+				if _, err := io.ReadFull(connection, banner[:]); err != nil || string(banner[:]) != "SSH-" {
+					return
+				}
+			} else {
+				// An X.224 connection request confirms the listener speaks RDP.
+				if _, err = connection.Write([]byte{3, 0, 0, 19, 14, 224, 0, 0, 0, 0, 0, 1, 0, 8, 0, 3, 0, 0, 0}); err != nil {
+					return
+				}
+				response := make([]byte, 11)
+				if _, err = io.ReadFull(connection, response); err != nil || response[0] != 3 || response[5] != 0xd0 {
+					return
+				}
 			}
 			mu.Lock()
 			found = append(found, address.String())

@@ -21,10 +21,12 @@ import (
 	"unicode/utf16"
 )
 
-// Direct mode: wincontrol itself is the RDP client. The connection lives in
+// Direct mode: wincontrol holds the RDP or VNC connection. The connection lives in
 // the stream service; other commands reach it through the service's API.
 
 type rdpOptions struct {
+	vncPort int // nonzero for VNC over SSH
+
 	host          string
 	port          int
 	user, domain  string
@@ -42,24 +44,28 @@ type rdpFailureInfo struct {
 	certificateChanged bool
 }
 
-// One RDP connection attempt and, once connected, the connection.
-type rdpEngine interface {
+// One desktop connection attempt and, once connected, the connection.
+type desktopEngine interface {
 	connect() bool
 	loop()
 	stop()
 	close()
-	failure() rdpFailureInfo
+	end(bool, rdpOptions) (error, bool)
 	sequence() (uint64, bool)
 	size() (int, int, bool)
 	resize(width, height int) bool
-	audio(dst []byte, position *uint64) (n int, format audioFormat)
 	// Copies the screen as BGRX rows into dst, which grows as needed, with
 	// the mouse pointer drawn in when cursor is set.
 	snapshot(dst []byte, cursor bool) ([]byte, int, int, uint64, bool)
 	mouse(flags uint16, x, y int) bool
+	sendKey(name string, modifiers []uint32) error
+	typeRune(r rune) error
+}
+
+// FreeRDP uses physical scancodes and UTF-16 for text.
+type rdpKeyboard interface {
 	key(down bool, scancode uint32) bool
 	unicode(down bool, code uint16) bool
-	synchronize(flags uint32) bool
 	pause() bool
 	capsLock() bool
 	// Notes a Caps Lock press, for servers that do not report their lights.
@@ -72,6 +78,9 @@ func (c rdpConfig) direct() bool {
 }
 
 func (c rdpConfig) directOptions(trust bool) (rdpOptions, error) {
+	if c.mode == "vnc" {
+		return c.vncOptions()
+	}
 	o := rdpOptions{host: c.host, port: 3389, user: c.user, domain: c.domain, password: c.password, width: 1536, height: 960, trustChanged: trust}
 	if h, p, ok := strings.Cut(c.host, ":"); ok && !strings.Contains(p, ":") {
 		port, err := strconv.Atoi(p)
@@ -99,14 +108,14 @@ func (c rdpConfig) directOptions(trust bool) (rdpOptions, error) {
 	return o, nil
 }
 
-var errNotConnected = errors.New("Windows is not connected")
+var errNotConnected = errors.New("remote desktop is not connected")
 var errSessionTaken = errors.New("another connection took over the Windows session")
 
 type directSession struct {
 	ctx context.Context
 	// Guards the fields below it.
 	mu        sync.Mutex
-	engine    rdpEngine // the current attempt or connection
+	engine    desktopEngine // the current attempt or connection
 	connected bool
 	problem   string // why there is no connection, when there is none
 	waiting   bool   // no retry is coming: only a reconnect request connects
@@ -133,7 +142,7 @@ type directSession struct {
 }
 
 func startDirect(ctx context.Context) *directSession {
-	d := &directSession{ctx: ctx, problem: "connecting to Windows", wake: make(chan struct{}, 1), done: make(chan struct{}), input: make(chan struct{}, 1), pressed: make(map[int]bool)}
+	d := &directSession{ctx: ctx, problem: "connecting to the desktop", wake: make(chan struct{}, 1), done: make(chan struct{}), input: make(chan struct{}, 1), pressed: make(map[int]bool)}
 	go d.run()
 	context.AfterFunc(ctx, func() {
 		d.mu.Lock()
@@ -198,14 +207,14 @@ func (d *directSession) run() {
 		if connected && time.Since(started) > 10*time.Second {
 			delay = time.Second
 		}
-		problem := "Windows is not connected"
+		problem := "Remote desktop is not connected"
 		if err != nil {
 			problem = err.Error()
 		}
 		if retry && err != nil {
-			log.Printf("RDP: %s; trying again in %s", problem, delay)
+			log.Printf("Desktop: %s; trying again in %s", problem, delay)
 		} else if err != nil {
-			log.Printf("RDP: %s; waiting for a reconnect", problem)
+			log.Printf("Desktop: %s; waiting for a reconnect", problem)
 		}
 		d.mu.Lock()
 		d.problem, d.waiting = problem, !retry
@@ -264,10 +273,15 @@ func (d *directSession) attempt() (connected bool, err error, retry bool) {
 	if uploadErr == nil {
 		options.uploadPath = filepath.Join(uploadDir, "files")
 	} else {
-		log.Printf("RDP: uploads unavailable: %v", uploadErr)
+		log.Printf("Desktop: uploads unavailable: %v", uploadErr)
 		uploadDir = ""
 	}
-	engine, err := openRDP(options)
+	var engine desktopEngine
+	if options.vncPort != 0 {
+		engine = newVNC(d.ctx, options)
+	} else {
+		engine, err = openRDP(options)
+	}
 	if err != nil {
 		answer(err)
 		return false, err, true
@@ -282,11 +296,9 @@ func (d *directSession) attempt() (connected bool, err error, retry bool) {
 	d.engine, d.host, d.user, d.target = engine, options.host, options.user, target
 	d.uploadDir = uploadDir
 	d.mu.Unlock()
-	log.Printf("RDP: connecting to %s as %s", config.host, config.user)
+	log.Printf("Desktop: connecting to %s as %s", config.host, config.user)
 	connected = engine.connect()
 	if connected {
-		// Lock keys off, so keyboard input types what it names.
-		engine.synchronize(0)
 		d.mu.Lock()
 		// A reconnect asked for during the attempt replaces it.
 		superseded := len(d.replies) > 0 || d.ctx.Err() != nil
@@ -295,12 +307,12 @@ func (d *directSession) attempt() (connected bool, err error, retry bool) {
 		if superseded {
 			engine.stop()
 		} else {
-			log.Printf("RDP: connected to %s", config.host)
+			log.Printf("Desktop: connected to %s", config.host)
 		}
 		answer(nil)
 		engine.loop()
 	}
-	info := engine.failure()
+	err, retry = engine.end(connected, options)
 	d.mu.Lock()
 	d.engine, d.connected = nil, false
 	d.uploadDir = ""
@@ -321,7 +333,6 @@ func (d *directSession) attempt() (connected bool, err error, retry bool) {
 		answer(nil)
 		return connected, nil, true
 	}
-	err, retry = describeRDPEnd(info, connected, options)
 	answer(err)
 	return connected, err, retry
 }
@@ -407,7 +418,7 @@ func (d *directSession) reconnectAtResolution(ctx context.Context, trust bool, p
 		case !ok:
 			err = errNotConnected
 		case (desktopResolution{width, height}) != preference.size:
-			err = fmt.Errorf("Windows connected at %d × %d", width, height)
+			err = fmt.Errorf("Desktop connected at %d × %d", width, height)
 		}
 	}
 	if err != nil && preference != nil {
@@ -421,6 +432,7 @@ func (d *directSession) reconnectAtResolution(ctx context.Context, trust bool, p
 }
 
 type directState struct {
+	Protocol  string `json:"protocol"`
 	Connected bool   `json:"connected"`
 	Problem   string `json:"problem,omitempty"`
 	// No retry is coming; only a reconnect connects.
@@ -441,6 +453,10 @@ func (d *directSession) state() directState {
 		CertificateChanged: d.certificateChanged && !d.connected, SessionTaken: d.sessionTaken && !d.connected,
 		Host: d.host, User: d.user,
 	}
+	s.Protocol = "rdp"
+	if d.target.mode == "vnc" {
+		s.Protocol = "vnc"
+	}
 	e := d.engine
 	d.mu.Unlock()
 	if s.Connected && e != nil {
@@ -453,7 +469,7 @@ func (d *directSession) state() directState {
 }
 
 // The connection, while connected.
-func (d *directSession) current() rdpEngine {
+func (d *directSession) current() desktopEngine {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if !d.connected {
@@ -815,7 +831,9 @@ func (d *directSession) chord(ctx context.Context, chord string) error {
 		return err
 	}
 	parts := strings.Split(chord, "+")
-	if chord == "+" {
+	if _, ok := unicodeKey(chord); ok {
+		parts = []string{chord}
+	} else if chord == "+" {
 		parts = []string{"+"}
 	} else if strings.HasSuffix(chord, "++") {
 		parts = append(strings.Split(strings.TrimSuffix(chord, "++"), "+"), "+")
@@ -833,6 +851,10 @@ func (d *directSession) chord(ctx context.Context, chord string) error {
 	if e == nil {
 		return errNotConnected
 	}
+	return e.sendKey(name, held)
+}
+
+func sendRDPKey(e rdpKeyboard, name string, held []uint32) error {
 	lower := strings.ToLower(name)
 	if lower == "pause" || lower == "break" {
 		if len(held) > 0 {
@@ -852,7 +874,7 @@ func (d *directSession) chord(ctx context.Context, chord string) error {
 		if len(held) > 0 {
 			return fmt.Errorf("%q has no key to combine with modifiers", name)
 		}
-		return d.unicode(e, r)
+		return sendRDPUnicode(e, r)
 	}
 	shift := key.shift
 	// Caps Lock inverts Shift for letters, unless the chord is a shortcut.
@@ -919,7 +941,7 @@ func containsShift(codes []uint32) bool {
 	return false
 }
 
-func (d *directSession) unicode(e rdpEngine, r rune) error {
+func sendRDPUnicode(e rdpKeyboard, r rune) error {
 	for _, unit := range utf16.Encode([]rune{r}) {
 		if !e.unicode(true, unit) || !e.unicode(false, unit) {
 			return errNotConnected
@@ -949,27 +971,31 @@ func (d *directSession) typeText(ctx context.Context, text string, delay time.Du
 		if e == nil {
 			return errNotConnected
 		}
-		key, ok := textKeys[r]
-		if !ok {
-			if err := d.unicode(e, r); err != nil {
-				return err
-			}
-			continue
+		if err := e.typeRune(r); err != nil {
+			return err
 		}
-		shift := key.shift
-		if (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') && e.capsLock() {
-			shift = !shift
-		}
-		if shift && !e.key(true, scanShift) {
-			return errNotConnected
-		}
-		sent := e.key(true, key.code) && e.key(false, key.code)
-		if shift {
-			e.key(false, scanShift)
-		}
-		if !sent {
-			return errNotConnected
-		}
+	}
+	return nil
+}
+
+func typeRDPRune(e rdpKeyboard, r rune) error {
+	key, ok := textKeys[r]
+	if !ok {
+		return sendRDPUnicode(e, r)
+	}
+	shift := key.shift
+	if (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') && e.capsLock() {
+		shift = !shift
+	}
+	if shift && !e.key(true, scanShift) {
+		return errNotConnected
+	}
+	sent := e.key(true, key.code) && e.key(false, key.code)
+	if shift {
+		e.key(false, scanShift)
+	}
+	if !sent {
+		return errNotConnected
 	}
 	return nil
 }

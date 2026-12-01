@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -25,6 +26,7 @@ type rdpConfig struct {
 	options []string
 	// direct: wincontrol connects itself. bridge: FreeRDP runs in the bridge
 	// container. Empty means direct when this build includes FreeRDP.
+	vncPort   int
 	mode      string
 	profileID string
 }
@@ -89,13 +91,19 @@ func loadRDPConfig() (rdpConfig, error) {
 			case "size":
 				c.size = value
 			case "mode":
-				if value != "direct" && value != "bridge" {
-					return c, fmt.Errorf("%s:%d: mode must be direct or bridge", path, n)
+				if value != "direct" && value != "bridge" && value != "vnc" {
+					return c, fmt.Errorf("%s:%d: mode must be direct, bridge or vnc", path, n)
 				}
 				if value == "direct" && !freerdpBuiltIn {
 					return c, fmt.Errorf("%s:%d: this wincontrol was built without FreeRDP, so it cannot connect directly", path, n)
 				}
 				c.mode = value
+			case "vnc-port":
+				n, err := strconv.Atoi(value)
+				if err != nil || n < 1 || n > 65535 {
+					return c, fmt.Errorf("%s:%d: invalid VNC port", path, n)
+				}
+				c.vncPort = n
 			case "option":
 				c.options = append(c.options, value)
 			case "password":
@@ -124,26 +132,28 @@ func loadRDPConfig() (rdpConfig, error) {
 			return c, err
 		}
 	}
-	for _, setting := range []struct {
-		value *string
-		names []string
-	}{
-		{&c.host, []string{"WINCONTROL_RDP_HOST"}},
-		{&c.user, []string{"WINCONTROL_RDP_USER"}},
-		{&c.domain, []string{"WINCONTROL_RDP_DOMAIN"}},
-		{&c.password, []string{"WINCONTROL_RDP_PASSWORD"}},
-	} {
-		for _, name := range setting.names {
-			if value := os.Getenv(name); value != "" {
-				*setting.value = value
-				break
+	if c.mode != "vnc" {
+		for _, setting := range []struct {
+			value *string
+			names []string
+		}{
+			{&c.host, []string{"WINCONTROL_RDP_HOST"}},
+			{&c.user, []string{"WINCONTROL_RDP_USER"}},
+			{&c.domain, []string{"WINCONTROL_RDP_DOMAIN"}},
+			{&c.password, []string{"WINCONTROL_RDP_PASSWORD"}},
+		} {
+			for _, name := range setting.names {
+				if value := os.Getenv(name); value != "" {
+					*setting.value = value
+					break
+				}
 			}
 		}
-	}
-	// The variable this host's earlier bridge script used, when nothing more
-	// specific gives a password.
-	if c.password == "" {
-		c.password = os.Getenv("WINDOWS_RDP_PASSWORD")
+		// The variable this host's earlier bridge script used, when nothing more
+		// specific gives a password.
+		if c.password == "" {
+			c.password = os.Getenv("WINDOWS_RDP_PASSWORD")
+		}
 	}
 	if err := applyActiveHost(&c); err != nil {
 		return c, err
@@ -192,13 +202,13 @@ func rdpMode() (string, error) {
 			continue
 		}
 		switch mode = strings.TrimSpace(value); mode {
-		case "bridge":
+		case "bridge", "vnc":
 		case "direct":
 			if !freerdpBuiltIn {
 				return "", fmt.Errorf("%s:%d: this wincontrol was built without FreeRDP, so it cannot connect directly", path, n)
 			}
 		default:
-			return "", fmt.Errorf("%s:%d: mode must be direct or bridge", path, n)
+			return "", fmt.Errorf("%s:%d: mode must be direct, bridge or vnc", path, n)
 		}
 	}
 	return mode, lines.Err()
@@ -206,7 +216,7 @@ func rdpMode() (string, error) {
 
 // Reports whether a mode setting means connecting directly.
 func directMode(mode string) bool {
-	return mode == "direct" || mode == "" && freerdpBuiltIn
+	return mode == "vnc" || mode == "direct" || mode == "" && freerdpBuiltIn
 }
 
 // Reports what is missing before a connection can start, or "".
@@ -218,13 +228,16 @@ func (c rdpConfig) missing() string {
 	if c.user == "" {
 		names = append(names, "user")
 	}
-	if c.password == "" {
+	if c.password == "" && c.mode != "vnc" {
 		names = append(names, "password")
 	}
 	if len(names) == 0 {
 		return ""
 	}
 	path, _ := rdpConfigPath()
+	if c.mode == "vnc" {
+		return fmt.Sprintf("VNC over SSH needs %s in %s", strings.Join(names, ", "), path)
+	}
 	return fmt.Sprintf("RDP reconnect needs %s: set them in %s or the WINCONTROL_RDP_* environment", strings.Join(names, ", "), path)
 }
 
@@ -372,6 +385,9 @@ func (b bridge) ensureContainer(ctx context.Context, image string) error {
 // Starts a new FreeRDP session in the bridge, replacing any client already
 // running, and waits until its window is on the display.
 func (b bridge) reconnectRDP(ctx context.Context, c rdpConfig, trustNew bool) error {
+	if c.mode == "vnc" {
+		return errors.New("VNC over SSH requires the direct stream service")
+	}
 	if problem := c.missing(); problem != "" {
 		return errors.New(problem)
 	}

@@ -37,7 +37,7 @@ func (c *desktopControl) streamAudio(w http.ResponseWriter, r *http.Request) {
 	}
 	defer controller.SetWriteDeadline(time.Time{})
 
-	var engine rdpEngine
+	var engine desktopEngine
 	position := ^uint64(0)
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
@@ -50,8 +50,14 @@ func (c *desktopControl) streamAudio(w http.ResponseWriter, r *http.Request) {
 		}
 		var n int
 		var format audioFormat
-		if engine != nil {
-			n, format = engine.audio(packet[headerSize:], &position)
+		if vnc, ok := engine.(*vncEngine); ok {
+			vnc.streamAudio(w, r, packet[headerSize:], write)
+			return
+		}
+		if source, ok := engine.(interface {
+			audio([]byte, *uint64) (int, audioFormat)
+		}); ok {
+			n, format = source.audio(packet[headerSize:], &position)
 		}
 		if n > 0 || changed || time.Since(last) > 2*time.Second {
 			if err := write(n, format); err != nil {

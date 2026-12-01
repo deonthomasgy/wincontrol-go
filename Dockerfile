@@ -13,7 +13,7 @@ RUN go vet . && go build -trimpath -o /out/wincontrol .
 FROM ubuntu:26.04
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      libfreerdp-client3-3 ffmpeg mesa-va-drivers mesa-vulkan-drivers \
+      libfreerdp-client3-3 openssh-client ffmpeg mesa-va-drivers mesa-vulkan-drivers \
       tesseract-ocr tesseract-ocr-eng imagemagick ca-certificates tzdata \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/wincontrol /usr/local/bin/wincontrol

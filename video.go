@@ -32,20 +32,21 @@ var hostsPage []byte
 
 // Each reader holds at most one pending frame. A slow reader skips frames.
 type videoFeed struct {
-	gpu       map[bool]*gpuStream  // by gpuStream.full
-	behind    map[string]time.Time // stream ids dropped from hardware video for falling behind, and when
-	fullVideo bool                 // the mode for viewers that do not ask for one
-	ctx       context.Context
-	bridge    bridge
-	direct    *directSession // set when wincontrol is the RDP client
-	fps       int
-	timeout   time.Duration
-	mu        sync.Mutex
-	lastFrame time.Time
-	streams   map[string]*streamStats
-	readers   map[chan []byte]struct{}
-	stop      context.CancelFunc
-	workers   sync.WaitGroup
+	pixelReaders int                  // lossless VNC viewers, guarded by mu
+	gpu          map[bool]*gpuStream  // by gpuStream.full
+	behind       map[string]time.Time // stream ids dropped from hardware video for falling behind, and when
+	fullVideo    bool                 // the mode for viewers that do not ask for one
+	ctx          context.Context
+	bridge       bridge
+	direct       *directSession // set when wincontrol is the RDP client
+	fps          int
+	timeout      time.Duration
+	mu           sync.Mutex
+	lastFrame    time.Time
+	streams      map[string]*streamStats
+	readers      map[chan []byte]struct{}
+	stop         context.CancelFunc
+	workers      sync.WaitGroup
 }
 
 func (v *videoFeed) subscribe() (chan []byte, func()) {
@@ -269,6 +270,7 @@ func (v *videoFeed) status(w http.ResponseWriter, r *http.Request) {
 		Direct       bool   `json:"direct,omitempty"`
 		Connected    bool   `json:"connected,omitempty"`
 		Waiting      bool   `json:"waiting,omitempty"`
+		Protocol     string `json:"protocol,omitempty"`
 		SessionTaken bool   `json:"sessionTaken,omitempty"`
 		Width        int    `json:"width,omitempty"`
 		Height       int    `json:"height,omitempty"`
@@ -278,6 +280,7 @@ func (v *videoFeed) status(w http.ResponseWriter, r *http.Request) {
 	}
 	if v.direct != nil {
 		state := v.direct.state()
+		result.Protocol = state.Protocol
 		result.Direct, result.Connected = true, state.Connected
 		result.Problem, result.Waiting, result.SessionTaken = state.Problem, state.Waiting, state.SessionTaken
 		result.Width, result.Height = state.Width, state.Height
@@ -520,7 +523,7 @@ func serveVideo(ctx context.Context, b bridge, direct bool, timeout time.Duratio
 	}
 	if direct {
 		if _, err := exec.LookPath("ffmpeg"); err != nil {
-			return fmt.Errorf("wincontrol's own RDP connection needs host FFmpeg to send video: %w", err)
+			return fmt.Errorf("a direct desktop connection needs host FFmpeg to send video: %w", err)
 		}
 	} else if *device != "off" {
 		if _, err := exec.LookPath("ffmpeg"); err != nil {
@@ -587,6 +590,7 @@ func serveVideo(ctx context.Context, b bridge, direct bool, timeout time.Duratio
 	mux.HandleFunc("GET /stream.mjpeg", feed.stream)
 	mux.HandleFunc("GET /desktop.mp4", feed.gpuVideo)
 	mux.HandleFunc("GET /frames", feed.stream)
+	mux.HandleFunc("GET /pixels", feed.pixels)
 	mux.HandleFunc("GET /status", feed.status)
 	mux.HandleFunc("GET /audio", control.streamAudio)
 	mux.HandleFunc("GET /api/upload", control.uploadFile)
@@ -623,7 +627,7 @@ func serveVideo(ctx context.Context, b bridge, direct bool, timeout time.Duratio
 		}),
 	}
 	if direct {
-		log.Printf("RDP viewer at %s (listening on %s), connecting to Windows directly", url, listener.Addr())
+		log.Printf("Desktop viewer at %s (listening on %s), direct connection", url, listener.Addr())
 	} else {
 		log.Printf("RDP viewer at %s (listening on %s), showing %s on %s", url, listener.Addr(), b.container, b.display)
 	}

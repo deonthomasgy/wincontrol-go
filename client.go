@@ -110,7 +110,7 @@ func (s *serviceClient) do(ctx context.Context, method, path string, body any) (
 	if err != nil {
 		var dial *net.OpError
 		if errors.As(err, &dial) && dial.Op == "dial" {
-			return nil, nil, fmt.Errorf("the wincontrol stream service is not running at %s (it holds the RDP connection): %w", s.base, err)
+			return nil, nil, fmt.Errorf("the wincontrol stream service is not running at %s (it holds the desktop connection): %w", s.base, err)
 		}
 		return nil, nil, err
 	}
@@ -174,7 +174,11 @@ func (s *serviceClient) describe(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("direct %s as %s %dx%d", state.Host, state.User, state.Width, state.Height), nil
+	method := "direct"
+	if state.Protocol == "vnc" {
+		method = "VNC over SSH"
+	}
+	return fmt.Sprintf("%s %s as %s %dx%d", method, state.Host, state.User, state.Width, state.Height), nil
 }
 
 func (s *serviceClient) size(ctx context.Context) (int, int, error) {

@@ -27,10 +27,10 @@ const usage = `Usage: wincontrol [global options] command [command options] [arg
 Commands
   stream                       Serve live video and feed a virtual webcam (stream --help)
   control-link [URL]           Print a private browser control link
-  status                       Show the RDP window and its size
+  status                       Show the remote desktop and its size
   reconnect [--trust-new-certificate]
-                               Start the RDP connection again
-  upload FILE                  Make a file available in the Windows Uploads drive
+                               Start the desktop connection again
+  upload FILE                  Upload a file to the remote desktop
   shot [--details] FILE        Save a JPEG, PNG, or lossless WebP and optionally print Mirage details
   find REGEX [REGEX...]        Find matching words or lines in a fresh screenshot
   wait [--shot FILE] REGEX     Wait for matching text and optionally save that frame
@@ -47,12 +47,12 @@ Action options (before arguments)
   --wait-for REGEX             Wait for matching text following the action
 
 Global options (before the command)
-  --viewer URL                 Stream service holding the RDP connection (default http://127.0.0.1:8765)
+  --viewer URL                 Stream service holding the desktop connection (default http://127.0.0.1:8765)
   --container NAME             Use the FreeRDP window in this bridge container (default codex-windows-rdp-bridge)
   --display DISPLAY            X display of the bridge (default :98)
   --timeout DURATION           Command deadline, or bridge operation timeout for stream (default 30s)
 
-wincontrol connects to Windows itself (see README, "Connecting to Windows"): the
+wincontrol connects to Windows via RDP or Linux via VNC over SSH: the
 stream service holds the connection and the other commands go through it.
 Naming --container or --display, or mode = bridge in the RDP settings, uses the
 bridge container's FreeRDP window instead.
@@ -355,7 +355,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	if !direct {
 		if _, err := exec.LookPath("docker"); err != nil {
-			return errors.New("bridge mode (mode = bridge, --container or --display) needs the docker CLI, which this system lacks; the wincontrol container supports only the built-in RDP connection")
+			return errors.New("bridge mode (mode = bridge, --container or --display) needs the docker CLI, which this system lacks; use a direct desktop connection in the wincontrol container")
 		}
 	}
 	if action == "stream" {
@@ -370,7 +370,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	if action == "upload" {
 		if !direct {
-			return errors.New("upload requires the built-in RDP connection")
+			return errors.New("upload requires a direct desktop connection")
 		}
 		if global.NArg() != 2 {
 			return errors.New("usage: wincontrol upload FILE")

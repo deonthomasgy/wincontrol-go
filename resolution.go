@@ -15,11 +15,12 @@ type desktopResolution struct {
 }
 
 type rdpTarget struct {
-	profileID, host, user, domain, configuredSize string
+	profileID, host, user, domain, configuredSize, mode string
+	vncPort                                             int
 }
 
 func (c rdpConfig) target() rdpTarget {
-	return rdpTarget{c.profileID, c.host, c.user, c.domain, c.size}
+	return rdpTarget{c.profileID, c.host, c.user, c.domain, c.size, c.mode, c.vncPort}
 }
 
 type resolutionPreference struct {
@@ -32,7 +33,7 @@ func (size desktopResolution) valid() bool {
 		size.Height >= 200 && size.Height <= 8192
 }
 
-var errLiveResize = errors.New("Windows did not apply the live resolution change")
+var errLiveResize = errors.New("The desktop did not apply the live resolution change")
 
 func (d *directSession) resize(ctx context.Context, size desktopResolution) error {
 	d.mu.Lock()
@@ -80,16 +81,21 @@ func (c *desktopControl) changeResolution(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if !c.rdp.TryLock() {
-		http.Error(w, "Another RDP change is in progress.", http.StatusConflict)
+		http.Error(w, "Another desktop change is in progress.", http.StatusConflict)
 		return
 	}
 	defer c.rdp.Unlock()
 
 	d := c.feed.direct
-	if r.URL.Query().Get("reconnect") != "1" {
+	_, liveVNC := d.current().(*vncEngine)
+	if liveVNC || r.URL.Query().Get("reconnect") != "1" {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
 		if err := d.resize(ctx, size); err != nil {
+			if liveVNC && errors.Is(err, errLiveResize) {
+				http.Error(w, "Linux could not apply that size. Select a mode available on the shared X display.", http.StatusConflict)
+				return
+			}
 			w.Header().Set("X-WinControl-Resize", "reconnect")
 			http.Error(w, err.Error(), http.StatusConflict)
 			return

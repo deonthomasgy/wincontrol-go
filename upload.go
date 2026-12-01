@@ -32,6 +32,13 @@ type uploadedFile struct {
 	Path string `json:"path"`
 }
 
+func validDesktopUploadName(name string, linux bool) bool {
+	if !linux {
+		return validUploadName(name)
+	}
+	return name != "" && name != "." && name != ".." && len(name) <= 255 && utf8.ValidString(name) && !strings.Contains(name, "/") && strings.IndexFunc(name, unicode.IsControl) < 0
+}
+
 func validUploadName(name string) bool {
 	if name == "" || strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") ||
 		len(name) > 255 || !utf8.ValidString(name) ||
@@ -61,26 +68,31 @@ func (c *desktopControl) uploadFile(w http.ResponseWriter, r *http.Request) {
 	d := c.feed.direct
 	d.mu.Lock()
 	dir, host, connected := d.uploadDir, d.host, d.connected
+	vnc, _ := d.engine.(*vncEngine)
 	d.mu.Unlock()
 	if !connected || dir == "" {
-		http.Error(w, "Connect to Windows to upload files.", http.StatusServiceUnavailable)
+		http.Error(w, "Connect to a desktop to upload files.", http.StatusServiceUnavailable)
 		return
+	}
+	folder := uploadDrive
+	if vnc != nil {
+		folder = linuxUploadFolder
 	}
 	session := filepath.Base(dir)
 	if r.Method == http.MethodGet {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(uploadDestination{session, host, uploadDrive, maxUploadBytes})
+		json.NewEncoder(w).Encode(uploadDestination{session, host, folder, maxUploadBytes})
 		return
 	}
 
 	query := r.URL.Query()
 	if query.Get("session") != session {
-		http.Error(w, "The Windows connection changed. Choose the file again.", http.StatusConflict)
+		http.Error(w, "The desktop connection changed. Choose the file again.", http.StatusConflict)
 		return
 	}
 	name := query.Get("name")
-	if !validUploadName(name) {
-		http.Error(w, "Choose a file with a valid Windows filename.", http.StatusBadRequest)
+	if !validDesktopUploadName(name, vnc != nil) {
+		http.Error(w, "Choose a file with a valid filename for this desktop.", http.StatusBadRequest)
 		return
 	}
 	if r.ContentLength > maxUploadBytes {
@@ -122,13 +134,21 @@ func (c *desktopControl) uploadFile(w http.ResponseWriter, r *http.Request) {
 
 	d.mu.Lock()
 	current := d.connected && d.uploadDir == dir
-	if current {
+	result := uploadDrive + `\` + name
+	if current && vnc == nil {
 		err = publishUpload(dir, name, staged.Name())
 	}
 	d.mu.Unlock()
 	if !current {
-		http.Error(w, "The Windows connection changed during upload. Choose the file again.", http.StatusConflict)
+		http.Error(w, "The desktop connection changed during upload. Choose the file again.", http.StatusConflict)
 		return
+	}
+	if vnc != nil {
+		result, err = vnc.upload(r.Context(), name, staged.Name())
+		if vnc.ctx.Err() != nil {
+			http.Error(w, "The desktop disconnected during upload. Check the destination before retrying.", http.StatusConflict)
+			return
+		}
 	}
 	if errors.Is(err, os.ErrExist) {
 		http.Error(w, "A file with that name is already in Uploads. Rename the new file or move the existing one first.", http.StatusConflict)
@@ -140,7 +160,7 @@ func (c *desktopControl) uploadFile(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(uploadedFile{uploadDrive + `\` + name})
+	json.NewEncoder(w).Encode(uploadedFile{result})
 }
 
 // Windows filenames are case insensitive, even on a Linux-backed drive.
@@ -166,9 +186,6 @@ func (s *serviceClient) upload(ctx context.Context, path string) (string, error)
 	if !info.Mode().IsRegular() {
 		return "", errors.New("upload expects a regular file")
 	}
-	if !validUploadName(filepath.Base(path)) {
-		return "", errors.New("choose a file with a valid Windows filename")
-	}
 	if info.Size() > maxUploadBytes {
 		return "", errors.New("the file exceeds the 512 MiB upload limit")
 	}
@@ -185,6 +202,9 @@ func (s *serviceClient) upload(ctx context.Context, path string) (string, error)
 	var destination uploadDestination
 	if err := json.Unmarshal(data, &destination); err != nil {
 		return "", err
+	}
+	if !validDesktopUploadName(filepath.Base(path), destination.Folder == linuxUploadFolder) {
+		return "", errors.New("choose a valid filename for this desktop")
 	}
 	query := url.Values{"name": {filepath.Base(path)}, "session": {destination.Session}}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base.String()+"/api/upload?"+query.Encode(), file)
