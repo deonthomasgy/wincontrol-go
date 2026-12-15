@@ -193,7 +193,9 @@ password-file = ~/.config/wincontrol/vnc-password
 size = 1536x960
 ```
 
-The browser defaults to **Video: Lossless** for Linux. It receives the VNC desktop’s original RGB values and updates only the region that changed. Choose **1:1** to see those pixels at their native size. **Fit** resizes the picture to the window. The Video button also offers compressed video for high-motion content or slower links.
+The browser defaults to **Video: Lossless** for Linux. It receives the VNC desktop’s original RGB values and updates only the region that changed. **1:1** maps each desktop pixel to one CSS pixel. **Fit** resizes the picture to the window. The Video button also offers compressed video for high-motion content or slower links.
+
+At whole-number display scales, the viewer copies pixels exactly. For fractional enlargements, it smooths uneven strokes and lightly sharpens text and icons. During large changes such as scrolling, sharpening resumes when the picture settles. Views above 16 megapixels use smooth scaling alone to limit browser memory use.
 
 The service connects to the remote loopback listener through an SSH tunnel. It supports RFB 3.3, 3.7 and 3.8, shared sessions, and classic VNC password authentication. A saved, selected profile overrides the settings file.
 

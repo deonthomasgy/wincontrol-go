@@ -42,13 +42,15 @@ main { position:relative; display:grid; grid-template:minmax(0,1fr) / minmax(0,1
 #stage { display:flex; overflow:auto; padding:12px; min-width:0; min-height:0 }
 body[data-zoom=fit] #stage { overflow:hidden }
 body[data-zoom=actual] #stage { padding:0 }
-#screen { display:block; flex:none; margin:auto; max-width:none; max-height:none; user-select:none; border-radius:3px; outline:2px solid transparent; outline-offset:2px; box-shadow:0 0 0 1px #2a323b, 0 24px 60px #0008 }
-body[data-zoom=actual] #screen, #screen[data-enlarged] { image-rendering:pixelated }
+#picture { position:relative; flex:none; margin:auto; outline:2px solid transparent; outline-offset:2px; box-shadow:0 0 0 1px #2a323b, 0 24px 60px #0008 }
+#screen { display:block; max-width:none; max-height:none; user-select:none }
+#detail { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
+#screen[data-integer-scale] { image-rendering:pixelated }
 #screen[width="0"] { visibility:hidden }
-body[data-input] #screen { outline-color:#ffb224 }
-body[data-stale] #screen { filter:grayscale(1) brightness(.35) }
+body[data-input] #picture { outline-color:#ffb224 }
+body[data-stale] #picture { filter:grayscale(1) brightness(.35) }
 html:fullscreen #stage { padding:0 }
-html:fullscreen #screen { border-radius:0; outline-offset:-2px }
+html:fullscreen #picture { outline-offset:-2px }
 #waiting { position:absolute; inset:0; margin:auto; width:min(420px,calc(100% - 2rem)); height:fit-content; padding:1.75rem; display:flex; flex-direction:column; align-items:center; gap:.75rem; text-align:center; background:#1a2027; border:1px solid #323c46; border-radius:12px; box-shadow:0 24px 60px #0009 }
 #waiting svg { width:32px; height:32px; color:#ffb224 }
 #waiting h2 { margin:0; font-size:1.25rem; font-weight:600 }
@@ -129,7 +131,12 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
 </div>
 </header>
 <main>
-  <div id="stage"><img id="screen" alt="Remote desktop" draggable="false"></div>
+  <div id="stage">
+    <div id="picture">
+      <img id="screen" alt="Remote desktop" draggable="false">
+      <canvas id="detail" width="0" height="0" hidden aria-hidden="true"></canvas>
+    </div>
+  </div>
   <div id="waiting" hidden>
     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-13.7 5.7M4 12a8 8 0 0 1 13.7-5.7"/><path d="M18 3v4h-4M6 21v-4h4"/></svg>
     <h2 id="waiting-title"></h2>
@@ -274,6 +281,63 @@ async function showDesktop(canvas) {
   } catch { /* Reconnect after capture or network interruptions. */ }
   finally { controller.abort() }
 }
+// Keep the original pixels in #screen for integer scales and input mapping.
+// At fractional enlargements filter only the changed area in display pixels.
+const detail = document.querySelector('#detail')
+const scratch = document.createElement('canvas')
+const stripHeight = 128
+scratch.height = stripHeight + 2
+// Read an extra pixel around the output so adjacent updates never leave seams.
+// Leave the outermost row and column unchanged where a neighbor is missing.
+function sharpenStrip(left, top, right) {
+  const bottom = Math.min(top+stripHeight, detail.height)
+  const x = Math.max(0, left-1), y = Math.max(0, top-1)
+  const w = Math.min(detail.width, right+1)-x, h = Math.min(detail.height, bottom+1)-y
+  const ctx = scratch.getContext('2d', {alpha:false, willReadFrequently:true})
+  ctx.drawImage(screen, 0, -y, detail.width, detail.height)
+  const patch = ctx.getImageData(x, 0, w, h)
+  const dst = patch.data, src = dst.slice()
+  const stride = w*4
+  for (let row = 1; row < h-1; row++) {
+    // Apply the light four-neighbor filter after scaling. Alpha stays opaque.
+    const end = (row+1)*stride-4
+    for (let i = row*stride+4; i < end; i++) {
+      dst[i] = 1.72*src[i] - .18*(src[i-4]+src[i+4]+src[i-stride]+src[i+stride])
+    }
+  }
+  detail.getContext('2d', {alpha:false}).putImageData(patch, x, y, left-x, top-y, right-left, bottom-top)
+}
+
+// Show the live source during large changes (scrolling, video, resizing).
+// Once settled, rebuild in strips so input can run between them.
+let detailTimer
+function refreshDetail() {
+  detail.hidden = true
+  clearTimeout(detailTimer)
+  if (!detail.width) return
+  let top = 0
+  function nextStrip() {
+    sharpenStrip(0, top, detail.width)
+    top += stripHeight
+    if (top < detail.height) detailTimer = setTimeout(nextStrip, 0)
+    else detail.hidden = false
+  }
+  detailTimer = setTimeout(nextStrip, 120)
+}
+function updateDetail(x, y, w, h) {
+  if (!detail.width) return
+  const sx = detail.width / screen.width, sy = detail.height / screen.height
+  // Include the bilinear interpolation footprint and the filter radius.
+  const left = Math.max(0, Math.floor((x-1)*sx)-1)
+  const top = Math.max(0, Math.floor((y-1)*sy)-1)
+  const right = Math.min(detail.width, Math.ceil((x+w+1)*sx)+1)
+  const bottom = Math.min(detail.height, Math.ceil((y+h+1)*sy)+1)
+  if ((right-left)*(bottom-top) > 512*1024) return refreshDetail()
+  // Use the same scaling origin as the initial draw, even for tiny updates.
+  for (let row = top - top%stripHeight; row < bottom; row += stripHeight) {
+    sharpenStrip(left, row, right)
+  }
+}
 // VNC sends opaque RGBA patches in order. Each connection begins with a
 // complete image. The browser decompresses the HTTP stream as it arrives.
 async function playPixels(canvas) {
@@ -285,7 +349,7 @@ async function playPixels(canvas) {
     const fill = frameReader(response.body)
     const header = new Uint8Array(12)
     const view = new DataView(header.buffer)
-    const ctx = canvas.getContext('2d', {alpha:false})
+    const ctx = canvas.getContext('2d', {alpha:false, willReadFrequently:true})
     while (!controller.signal.aborted) {
       await fill(header)
       const width = view.getUint16(0), height = view.getUint16(2)
@@ -296,9 +360,12 @@ async function playPixels(canvas) {
       const patch = new ImageData(w, h)
       await fill(patch.data)
       if (controller.signal.aborted) return
+      const resized = canvas.width !== width || canvas.height !== height
       if (canvas.width !== width) canvas.width = width
       if (canvas.height !== height) canvas.height = height
       ctx.putImageData(patch, x, y)
+      if (resized) refreshDetail()
+      else updateDetail(x, y, w, h)
     }
   } catch { /* A fresh stream restores the full framebuffer. */ }
   finally { controller.abort() }
@@ -325,6 +392,7 @@ function showVideoMode(mode) {
   videoMode.textContent = 'Video: ' + labels[mode]
   videoMode.hidden = !mode
   videoMode.title = vncVideo ? 'Switch between lossless desktop pixels and compressed video.' : 'Switch between changed frames and every frame.'
+  layout()
 }
 videoMode.onclick = () => {
   const mode = videoMode.dataset.mode
@@ -515,20 +583,31 @@ let zoom = 'fit'
 try { if (localStorage.getItem('zoom') === 'actual') zoom = 'actual' } catch { /* Fit applies. */ }
 function layout() {
   const width = screen.naturalWidth ?? screen.width, height = screen.naturalHeight ?? screen.height
-  if (zoom === 'actual' || !width || !height) {
+  const density = window.devicePixelRatio || 1
+  let scale = density
+  if (zoom === 'fit' && width && height) {
+    const box = getComputedStyle(stage)
+    const roomX = stage.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight)
+    const roomY = stage.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom)
+    scale *= Math.min(roomX / width, roomY / height)
+    screen.style.width = Math.round(width * scale) / density + 'px'
+    screen.style.height = Math.round(height * scale) / density + 'px'
+  } else {
     screen.style.width = ''
     screen.style.height = ''
-    screen.removeAttribute('data-enlarged')
-    return
   }
-  const box = getComputedStyle(stage)
-  const roomX = stage.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight)
-  const roomY = stage.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom)
-  const scale = Math.min(roomX / width, roomY / height)
-  const density = window.devicePixelRatio || 1
-  screen.toggleAttribute('data-enlarged', scale * density > 1)
-  screen.style.width = Math.round(width * scale * density) / density + 'px'
-  screen.style.height = Math.round(height * scale * density) / density + 'px'
+  // Fractional nearest-neighbor scaling gives equal strokes uneven widths.
+  screen.toggleAttribute('data-integer-scale', scale > 1 && Number.isInteger(scale))
+  // Cap the optional display buffer at 64 MiB. Larger views keep smooth scaling.
+  let w = Math.round(width*scale), h = Math.round(height*scale)
+  if (!vncVideo || videoMode.dataset.mode !== 'lossless' || scale <= 1 || Number.isInteger(scale)
+      || w*h > 16*1024*1024) w = h = 0
+  if (detail.width !== w || detail.height !== h) {
+    detail.width = w
+    detail.height = h
+    scratch.width = w
+    refreshDetail()
+  }
 }
 function setZoom(value) {
   zoom = value
