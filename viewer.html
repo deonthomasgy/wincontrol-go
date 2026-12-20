@@ -11,7 +11,18 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-col
 svg { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
 header { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; padding:.5rem 1rem; background:#15191e; border-bottom:1px solid #262d35 }
 #session, #tools { display:flex; flex-wrap:wrap; align-items:center }
-#session { gap:.4rem .9rem; margin-right:auto; min-height:40px }
+#session { gap:.4rem .9rem; margin-right:auto; min-height:40px; min-width:0 }
+#desktop-title { overflow-wrap:anywhere }
+#desktops { display:flex; align-items:center; gap:.45rem; flex:1 1 min(25rem,100%); min-inline-size:0; overflow-x:auto; padding:.25rem }
+#desktops a { display:inline-flex; align-items:center; gap:.65rem; flex:none; padding:.45rem .75rem; min-block-size:36px; max-inline-size:min(26rem,76vw); color:#d0dae5; text-decoration:none; border:1px solid #465464; border-radius:8px }
+#desktops a span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+#desktops a small { color:#ffce7d; font-size:.86rem }
+#desktops a[data-connected] small { color:#74dda9 }
+#desktops a:hover { background:#28323d }
+#desktops a[aria-current] { border-color:#ffb224; background:#342915; font-weight:600; color:#fff0cd }
+header a:focus-visible { outline:2px solid #ffce7d; outline-offset:1px }
+#saved-hosts { color:inherit; padding:.6rem }
+@media (pointer:coarse) { #desktops a { min-block-size:48px } }
 #tools { gap:.5rem }
 h1 { display:flex; align-items:center; gap:.6rem; margin:0; font-size:1rem; font-weight:600 }
 h1 svg { width:20px; height:20px; color:#9aa7b4 }
@@ -104,8 +115,9 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
     <span>last frame <time id="last-sent">—</time></span>
   </div>
 </div>
+<nav id="desktops" aria-label="Open desktops" hidden></nav>
 <div id="tools">
-  <a href="/hosts" style="color:inherit;padding:.6rem">Saved hosts</a>
+  <a id="saved-hosts" href="/hosts">Saved hosts</a>
   <div class="segments" role="group" aria-label="Zoom">
     <button type="button" id="zoom-fit" title="Scale the desktop to fill the window">Fit</button>
     <button type="button" id="zoom-actual" title="Show the remote desktop at its full logical size">1:1</button>
@@ -213,6 +225,64 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
   </form>
 </dialog>
 <script>
+// Each tab has a fixed route. Navigation replaces the whole viewer, including
+// its input socket, decoders, queued gestures and upload form. The stream
+// service keeps all desktop connections running independently.
+const sessionID = /^\/s\/([0-9a-f]{32})\/$/.exec(location.pathname)?.[1] || ''
+const scope = sessionID ? '/s/' + sessionID : ''
+let sessionClosed = false
+let sessionName = ''
+let sessionLayout = ''
+const desktops = document.querySelector('#desktops')
+if (sessionID) document.querySelector('#saved-hosts').href = '/hosts?' + new URLSearchParams({from:sessionID})
+function desktopFetch(path, options = {}) {
+  const headers = new Headers(options.headers)
+  if (sessionID && token) headers.set('X-WinControl-Control', token)
+  return fetch(scope + path, {...options, headers})
+}
+async function updateSessions() {
+  if (!token) {
+    desktops.hidden = true
+    return
+  }
+  try {
+    const response = await fetch('/api/sessions', {headers:{'X-WinControl-Control':token}})
+    if (!response.ok) {
+      desktops.hidden = true
+      return
+    }
+    const sessions = await response.json()
+    const label = item => sessions.some(s => s !== item && s.name === item.name)
+      ? item.name + ' · ' + item.id.slice(0, 8) : item.name
+    const selected = !sessionClosed && sessions.find(s => sessionID ? s.id === sessionID : s.default)
+    sessionName = selected ? label(selected) : ''
+    if (sessionName) document.title = sessionName + ' · WinControl'
+    const layout = JSON.stringify(sessions.map(s => [s.id, s.name, s.connected, s.waiting, s === selected]))
+    desktops.hidden = sessions.length === 0 || (sessions.length === 1 && Boolean(selected))
+    if (layout === sessionLayout) return
+    sessionLayout = layout
+    const focused = desktops.contains(document.activeElement) ? document.activeElement : null
+    const links = sessions.map(s => {
+      const link = document.createElement('a')
+      link.href = '/s/' + encodeURIComponent(s.id) + '/'
+      const name = document.createElement('span')
+      name.textContent = label(s)
+      link.title = label(s)
+      const state = document.createElement('small')
+      state.textContent = s.connected ? 'Live' : s.waiting ? 'Paused' : 'Connecting'
+      link.toggleAttribute('data-connected', s.connected)
+      if (s === selected) link.setAttribute('aria-current', 'page')
+      link.append(name, state)
+      return link
+    })
+    desktops.replaceChildren(...links)
+    if (focused) (links.find(link => link.href === focused.href) || document.querySelector('#saved-hosts')).focus()
+    else if (selected && !desktops.hidden) {
+      const current = desktops.querySelector('[aria-current]')
+      desktops.scrollLeft = current.offsetLeft - desktops.offsetLeft - 4
+    }
+  } catch { /* A subsequent refresh will show the live list. */ }
+}
 let screen = document.querySelector('#screen')
 const status = document.querySelector('#status')
 const full = document.querySelector('#full')
@@ -264,7 +334,7 @@ async function showDesktop(canvas) {
     finally { painting = false }
   }
   try {
-    const response = await fetch('/frames?stream=' + streamID, {signal:controller.signal})
+    const response = await desktopFetch('/frames?stream=' + streamID, {signal:controller.signal})
     if (!response.ok || !response.body) throw Error('Stream unavailable')
     const fill = frameReader(response.body)
     const header = new Uint8Array(4)
@@ -344,7 +414,7 @@ async function playPixels(canvas) {
   const controller = new AbortController()
   restartVideo = () => controller.abort()
   try {
-    const response = await fetch('/pixels?stream=' + streamID, {signal:controller.signal})
+    const response = await desktopFetch('/pixels?stream=' + streamID, {signal:controller.signal})
     if (!response.ok || !response.body) return
     const fill = frameReader(response.body)
     const header = new Uint8Array(12)
@@ -462,7 +532,7 @@ async function playHardwareVideo(canvas, mime) {
     const buffer = source.addSourceBuffer(mime)
     buffer.onerror = () => controller.abort()
     result = 'retry'
-    const response = await fetch('/desktop.mp4?stream=' + streamID + (videoChoice ? '&video=' + videoChoice : ''), {signal})
+    const response = await desktopFetch('/desktop.mp4?stream=' + streamID + (videoChoice ? '&video=' + videoChoice : ''), {signal})
     if (response.status === 501) result = 'unsupported'
     if (!response.ok) throw Error('Hardware video unavailable')
     showVideoMode(response.headers.get('X-WinControl-Video') || '')
@@ -529,7 +599,7 @@ async function startDesktop(canvas) {
   const mime = 'video/mp4; codecs="avc1.42C02A"'
   const hardware = window.MediaSource?.isTypeSupported(mime) && HTMLVideoElement.prototype.requestVideoFrameCallback
   let failures = 0, previousMode
-  for (;;) {
+  while (!sessionClosed) {
     const mode = (vncVideo ? 'vnc-' : 'rdp-') + videoChoice
     if (mode !== previousMode) failures = 0
     previousMode = mode
@@ -561,8 +631,8 @@ if (window.ReadableStream && window.createImageBitmap) {
   screen.replaceWith(canvas)
   screen = canvas
 } else {
-  const url = '/stream.mjpeg?stream=' + streamID
-  screen.onerror = () => setTimeout(() => { screen.src = url + '&t=' + Date.now() }, 1500)
+  const url = scope + '/stream.mjpeg?stream=' + streamID
+  screen.onerror = () => !sessionClosed && setTimeout(() => { screen.src = url + '&t=' + Date.now() }, 1500)
   screen.src = url
 }
 full.hidden = !document.fullscreenEnabled
@@ -637,7 +707,25 @@ function showStream(live, text) {
 let rdpProblem = ''
 async function updateStatus() {
   try {
-    const response = await fetch('/status?stream=' + streamID)
+    const response = await desktopFetch('/status?stream=' + streamID)
+    if (response.status === 410 || response.status === 403) {
+      sessionClosed = true
+      canReconnect = directRDP = rdpConnected = false
+      stopSound()
+      enable(false)
+      showReconnect()
+      showResolution()
+      uploadButton.hidden = soundButton.hidden = shot.hidden = true
+      fps.textContent = '— fps'
+      status.textContent = response.status === 410 ? 'Session closed' : 'Control link required'
+      status.dataset.state = 'waiting'
+      setStale(true)
+      document.querySelector('#waiting-text').textContent = response.status === 410 ?
+        'Choose another open desktop or connect again from Saved hosts.' :
+        'Open your private control link, then select the desktop from Saved hosts.'
+      void updateSessions()
+      return
+    }
     if (!response.ok) throw Error('Stream status unavailable')
     const state = await response.json()
     fps.textContent = state.fps + ' fps'
@@ -650,7 +738,8 @@ async function updateStatus() {
     rdpProblem = state.problem || ''
     rdpWaiting = Boolean(state.waiting)
     sessionTaken = Boolean(state.sessionTaken)
-    document.querySelector('#desktop-title').textContent = state.protocol === 'vnc' ? 'Linux desktop · VNC' : 'RDP desktop'
+    const protocol = state.protocol === 'vnc' ? 'VNC' : 'RDP'
+    document.querySelector('#desktop-title').textContent = sessionName ? sessionName + ' · ' + protocol : protocol + ' desktop'
     if (vncVideo !== (state.protocol === 'vnc')) {
       vncVideo = state.protocol === 'vnc'
       videoChoice = savedVideoChoice()
@@ -678,7 +767,6 @@ async function updateStatus() {
   }
   setTimeout(updateStatus, 1000)
 }
-updateStatus()
 const capture = document.querySelector('#capture')
 const shot = document.querySelector('#shot')
 const shotSummary = document.querySelector('#shot-summary')
@@ -741,7 +829,7 @@ shot.onclick = async () => {
   shotSummary.textContent = 'Capturing and describing the desktop…'
   capture.showModal()
   try {
-    const response = await fetch('/screenshot', {method:'POST', headers:{'X-WinControl-Screenshot':'1'}})
+    const response = await desktopFetch('/screenshot', {method:'POST', headers:{'X-WinControl-Screenshot':'1'}})
     if (!response.ok) throw Error((await response.text()).trim())
     const {jpeg, details, ocrText, error} = await response.json()
     const taken = new Date()
@@ -808,14 +896,14 @@ follow.onclick = () => keep('follow', following = !following)
 glide.onclick = () => keep('glide', gliding = !gliding)
 function showMode() {
   const sending = enabled && !stale
-  document.querySelector('#mode').hidden = !token
+  document.querySelector('#mode').hidden = !token || sessionClosed
   document.querySelector('#view-only').hidden = Boolean(token)
-  document.querySelector('#mouse').hidden = !token
+  document.querySelector('#mouse').hidden = !token || sessionClosed
   follow.setAttribute('aria-pressed', String(following))
   glide.setAttribute('aria-pressed', String(gliding))
   control.setAttribute('aria-pressed', String(enabled))
   view.setAttribute('aria-pressed', String(!enabled))
-  hint.textContent = !token ? '' : !enabled ? 'Input released' : stale ? 'Input paused' : 'Click the desktop to type'
+  hint.textContent = !token || sessionClosed ? '' : !enabled ? 'Input released' : stale ? 'Input paused' : 'Click the desktop to type'
   document.body.toggleAttribute('data-input', sending)
   screen.title = sending ? 'Click the desktop to type' : ''
 }
@@ -865,10 +953,13 @@ function acceptFragment(hash) {
   return true
 }
 function readLink() {
-  if (acceptFragment(location.hash)) history.replaceState(null, '', location.pathname + location.search)
+  if (acceptFragment(location.hash)) {
+    history.replaceState(null, '', location.pathname + location.search)
+    if (sessionClosed) location.reload()
+  }
 }
-enable(Boolean(token))
 readLink()
+if (!enabled) enable(Boolean(token))
 window.addEventListener('hashchange', readLink)
 control.onclick = () => enable(true)
 view.onclick = () => enable(false)
@@ -881,8 +972,8 @@ function fail(message) {
   feedback.textContent = message
 }
 function connect() {
-  if (socket || !token || !enabled) return
-  const ws = socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/input')
+  if (socket || !token || !enabled || sessionClosed) return
+  const ws = socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + scope + '/input')
   ws.onopen = () => {
     ws.send(JSON.stringify({token}))
     if (feedback.textContent === 'Desktop input is disconnected.') feedback.textContent = ''
@@ -1123,7 +1214,7 @@ function confirmReconnect() {
 async function rdpRequest(path, params, body) {
   const headers = {'X-WinControl-Control': token}
   if (body) headers['Content-Type'] = 'application/json'
-  const send = () => fetch(path + '?' + params, {method:'POST', headers, body})
+  const send = () => desktopFetch(path + '?' + params, {method:'POST', headers, body})
   const response = await send()
   if (response.headers.get('X-WinControl-Certificate') === 'changed' &&
       confirm('Windows presented a different certificate. Trust this certificate and connect?')) {
@@ -1252,7 +1343,7 @@ uploadButton.onclick = async () => {
   const controller = destinationRequest = new AbortController()
   uploadDialog.showModal()
   try {
-    const response = await fetch('/api/upload', {
+    const response = await desktopFetch('/api/upload', {
       headers:{'X-WinControl-Control':token}, signal:controller.signal
     })
     if (!response.ok) throw new Error((await response.text()).trim())
@@ -1297,7 +1388,7 @@ uploadForm.onsubmit = event => {
   uploadClose.textContent = 'Cancel upload'
   uploadProgress.value = 0
   uploadMessage.textContent = 'Uploading ' + file.name + '…'
-  request.open('POST', '/api/upload?' + query)
+  request.open('POST', scope + '/api/upload?' + query)
   request.setRequestHeader('X-WinControl-Control', token)
   request.setRequestHeader('Content-Type', 'application/octet-stream')
   request.upload.onprogress = event => {
@@ -1409,7 +1500,7 @@ async function listenToWindows(playback) {
   const {signal} = playback.controller
   while (!signal.aborted) {
     try {
-      const response = await fetch('/audio', {headers:{'X-WinControl-Control':token}, signal})
+      const response = await desktopFetch('/audio', {headers:{'X-WinControl-Control':token}, signal})
       if (signal.aborted) return
       if (response.status === 403) {
         stopSound()
@@ -1451,5 +1542,9 @@ soundButton.onclick = async () => {
   }
 }
 window.addEventListener('pagehide', stopSound)
+updateStatus()
+void updateSessions()
+setInterval(() => { if (!document.hidden) void updateSessions() }, 3000)
+window.addEventListener('focus', updateSessions)
 </script>
 </html>

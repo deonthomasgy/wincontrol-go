@@ -68,14 +68,27 @@ func writeHosts(store hostStore) error {
 	return saveScreenshot(filepath.Join(filepath.Dir(path), "hosts.json"), data)
 }
 func applyActiveHost(config *rdpConfig) error {
+	return applySavedHost(config, "")
+}
+
+func applySavedHost(config *rdpConfig, profile string) error {
+	if profile == configuredDesktop {
+		return nil
+	}
 	hostsMu.Lock()
 	defer hostsMu.Unlock()
 	store, err := readHosts()
 	if err != nil {
 		return err
 	}
+	if profile == "" {
+		profile = store.Active
+		if profile == "" {
+			return nil
+		}
+	}
 	for _, host := range store.Hosts {
-		if host.ID == store.Active {
+		if host.ID == profile {
 			config.host, config.user, config.domain, config.password, config.size = host.Host, host.User, host.Domain, host.Password, host.Size
 			config.profileID = host.ID
 			config.vncPort = host.VNCPort
@@ -84,10 +97,10 @@ func applyActiveHost(config *rdpConfig) error {
 			} else if config.mode == "vnc" {
 				config.mode = "direct"
 			}
-			break
+			return nil
 		}
 	}
-	return nil
+	return errNoProfile
 }
 func (c *desktopControl) savedHosts(w http.ResponseWriter, r *http.Request) {
 	if !c.apiReady(w, r) {
@@ -133,6 +146,10 @@ func (c *desktopControl) savedHosts(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+		if index >= 0 && c.hub.inUse(host.ID) {
+			http.Error(w, "Disconnect this session before editing its profile.", http.StatusConflict)
+			return
+		}
 		if host.ID != "" && index < 0 {
 			http.Error(w, "Host profile was removed", 404)
 			return
@@ -173,8 +190,12 @@ func (c *desktopControl) savedHosts(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "DELETE" {
 		id := r.URL.Query().Get("id")
+		if c.hub.inUse(id) {
+			http.Error(w, "Disconnect this session before deleting its profile.", http.StatusConflict)
+			return
+		}
 		if id == store.Active {
-			http.Error(w, "Connect to another host before removing this profile", 409)
+			http.Error(w, "Choose another startup profile before removing this profile", 409)
 			return
 		}
 		for i, host := range store.Hosts {
@@ -194,44 +215,6 @@ func (c *desktopControl) savedHosts(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(store)
-}
-func (c *desktopControl) connectHost(w http.ResponseWriter, r *http.Request) {
-	if !c.apiReady(w, r) {
-		return
-	}
-	if !c.rdp.TryLock() {
-		http.Error(w, "A connection is already starting", 409)
-		return
-	}
-	defer c.rdp.Unlock()
-	hostsMu.Lock()
-	store, err := readHosts()
-	found := false
-	for _, host := range store.Hosts {
-		if host.ID == r.PathValue("id") {
-			store.Active = host.ID
-			found = true
-		}
-	}
-	if err == nil && found {
-		err = writeHosts(store)
-	}
-	hostsMu.Unlock()
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	if !found {
-		http.Error(w, "Host profile was removed", 404)
-		return
-	}
-	ctx, cancel := context.WithTimeout(c.feed.ctx, 45*time.Second)
-	defer cancel()
-	if err := c.feed.direct.reconnect(ctx, false); err != nil {
-		http.Error(w, err.Error(), 502)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // Bound the work to one private IPv4 subnet and at most 254 addresses.

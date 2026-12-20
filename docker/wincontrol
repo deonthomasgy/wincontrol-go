@@ -32,7 +32,7 @@ previous=
 for arg do
 	case "$previous" in --shot) check "$arg" ;; esac
 	case "$arg" in --shot=*) check "${arg#--shot=}" ;; esac
-	case "$arg" in -*) ;; *) [ -z "$command" ] && case "$previous" in --timeout | --viewer | --container | --display) ;; *) command=$arg ;; esac ;; esac
+	case "$arg" in -*) ;; *) [ -z "$command" ] && case "$previous" in --timeout | --viewer | --session | --container | --display) ;; *) command=$arg ;; esac ;; esac
 	previous=$arg
 	last=$arg
 done
@@ -45,7 +45,7 @@ fi
 
 # docker exec does not pass signals on, so stopping this command must stop
 # the one in the container itself.
-pidfile=$(mktemp /tmp/wincontrol-exec.XXXXXX) || exit 1
+pidfile=$(mktemp "${TMPDIR:-/tmp}/wincontrol-exec.XXXXXX") || exit 1
 docker exec -w "$dir" "$name" sh -c 'echo $$ >"$0"; exec wincontrol "$@"' "$pidfile" "$@" &
 child=$!
 stop() {

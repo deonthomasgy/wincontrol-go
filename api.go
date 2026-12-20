@@ -17,7 +17,7 @@ func (c *desktopControl) apiReady(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "wincontrol: missing or wrong control token", http.StatusForbidden)
 		return false
 	}
-	if c.feed.direct == nil {
+	if (c.hub != nil && !c.hub.direct) || (c.hub == nil && c.feed.direct == nil) {
 		http.Error(w, "wincontrol: this service shows the bridge container; run commands with --container and --display", http.StatusConflict)
 		return false
 	}

@@ -112,7 +112,8 @@ var errNotConnected = errors.New("remote desktop is not connected")
 var errSessionTaken = errors.New("another connection took over the Windows session")
 
 type directSession struct {
-	ctx context.Context
+	profile string // immutable for all reconnects
+	ctx     context.Context
 	// Guards the fields below it.
 	mu        sync.Mutex
 	engine    desktopEngine // the current attempt or connection
@@ -141,8 +142,8 @@ type directSession struct {
 	pressed map[int]bool
 }
 
-func startDirect(ctx context.Context) *directSession {
-	d := &directSession{ctx: ctx, problem: "connecting to the desktop", wake: make(chan struct{}, 1), done: make(chan struct{}), input: make(chan struct{}, 1), pressed: make(map[int]bool)}
+func startDirect(ctx context.Context, profile string) *directSession {
+	d := &directSession{ctx: ctx, profile: profile, problem: "connecting to the desktop", wake: make(chan struct{}, 1), done: make(chan struct{}), input: make(chan struct{}, 1), pressed: make(map[int]bool)}
 	go d.run()
 	context.AfterFunc(ctx, func() {
 		d.mu.Lock()
@@ -244,7 +245,7 @@ func (d *directSession) attempt() (connected bool, err error, retry bool) {
 		}
 		replies = nil
 	}
-	config, err := loadRDPConfig()
+	config, err := loadRDPConfigFor(d.profile)
 	if err == nil {
 		if problem := config.missing(); problem != "" {
 			err = errors.New(problem)
@@ -411,6 +412,8 @@ func (d *directSession) reconnectAtResolution(ctx context.Context, trust bool, p
 	case err = <-reply:
 	case <-ctx.Done():
 		err = ctx.Err()
+	case <-d.ctx.Done():
+		err = d.ctx.Err()
 	}
 	if err == nil && preference != nil {
 		width, height, ok := d.size()

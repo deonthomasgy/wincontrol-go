@@ -73,8 +73,7 @@ func (b bridge) controlToken(port string, create bool) (string, error) {
 	return string(data), nil
 }
 
-func (b bridge) controlLink(args []string) error {
-	addr := "http://127.0.0.1:8765"
+func (b bridge) controlLink(args []string, addr, scope string) error {
 	if len(args) > 1 {
 		return errors.New("usage: wincontrol control-link [viewer URL]")
 	}
@@ -96,7 +95,7 @@ func (b bridge) controlLink(args []string) error {
 	if err != nil {
 		return fmt.Errorf("read control credential for port %s: %w", port, err)
 	}
-	u.Path, u.Fragment = "/", "control="+token
+	u.Path, u.Fragment = scope+"/", "control="+token
 	fmt.Println(u.String())
 	return nil
 }
@@ -359,6 +358,7 @@ func (c *desktopControl) bridgeWheel(ctx context.Context, input desktopInput) er
 
 // Every input connection shares the desktop's one pointer and keyboard.
 type desktopControl struct {
+	hub   *sessionHub // service-wide host and session management only
 	feed  *videoFeed
 	token string
 	// Held while one input, or the release of a drag, runs. It guards the
@@ -570,7 +570,7 @@ func (c *desktopControl) reconnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer c.rdp.Unlock()
-	config, err := loadRDPConfig()
+	config, err := c.feed.config()
 	if err == nil {
 		if problem := config.missing(); problem != "" {
 			err = errors.New(problem)

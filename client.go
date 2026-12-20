@@ -86,7 +86,11 @@ func newServiceClient(address string, b bridge) (*serviceClient, error) {
 		return nil, fmt.Errorf("read the control credential of the stream service on port %s (is wincontrol stream running?): %w", port, err)
 	}
 	u.Path = ""
-	return &serviceClient{base: u, token: token, bridge: b}, nil
+	// Never follow a redirect to a different desktop or forward its credential.
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	return &serviceClient{base: u, token: token, bridge: b, client: client}, nil
 }
 
 func (s *serviceClient) do(ctx context.Context, method, path string, body any) ([]byte, http.Header, error) {
@@ -143,6 +147,13 @@ func (s *serviceClient) state(ctx context.Context) (directState, error) {
 	return state, err
 }
 
+func (s *serviceClient) reconnectCommand() string {
+	if s.base.Path != "" {
+		return "wincontrol --session " + strings.TrimPrefix(s.base.Path, "/s/") + " reconnect"
+	}
+	return "wincontrol reconnect"
+}
+
 // Waits for the connection, which can be starting or coming back.
 func (s *serviceClient) connected(ctx context.Context) (directState, error) {
 	for {
@@ -156,9 +167,9 @@ func (s *serviceClient) connected(ctx context.Context) (directState, error) {
 		if state.Waiting {
 			// The service will not try again on its own.
 			if state.CertificateChanged {
-				return state, fmt.Errorf("%s: run wincontrol reconnect --trust-new-certificate", state.Problem)
+				return state, fmt.Errorf("%s: run %s --trust-new-certificate", state.Problem, s.reconnectCommand())
 			}
-			return state, fmt.Errorf("%s: run wincontrol reconnect", state.Problem)
+			return state, fmt.Errorf("%s: run %s", state.Problem, s.reconnectCommand())
 		}
 		if pause(ctx, 250*time.Millisecond) != nil {
 			if state.Problem != "" {

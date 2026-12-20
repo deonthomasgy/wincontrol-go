@@ -27,6 +27,10 @@ const usage = `Usage: wincontrol [global options] command [command options] [arg
 Commands
   stream                       Serve live video and feed a virtual webcam (stream --help)
   control-link [URL]           Print a private browser control link
+  hosts [--json]               List saved host profiles
+  sessions [--json]            List open desktops and their session IDs
+  connect NAME_OR_HOST_ID      Open a saved desktop or reuse its existing connection
+  disconnect NAME_OR_ID        Close one session for everyone using it
   status                       Show the remote desktop and its size
   reconnect [--trust-new-certificate]
                                Start the desktop connection again
@@ -47,6 +51,7 @@ Action options (before arguments)
   --wait-for REGEX             Wait for matching text following the action
 
 Global options (before the command)
+  --session NAME_OR_ID         Direct this command to one open desktop
   --viewer URL                 Stream service holding the desktop connection (default http://127.0.0.1:8765)
   --container NAME             Use the FreeRDP window in this bridge container (default codex-windows-rdp-bridge)
   --display DISPLAY            X display of the bridge (default :98)
@@ -323,12 +328,16 @@ func run(ctx context.Context, args []string) error {
 	global.StringVar(&b.container, "container", "codex-windows-rdp-bridge", "RDP container")
 	global.StringVar(&b.display, "display", ":98", "X display")
 	viewer := global.String("viewer", "http://127.0.0.1:8765", "stream service URL")
+	target := global.String("session", "", "open desktop name or ID")
 	timeout := global.Duration("timeout", 30*time.Second, "overall deadline")
 	if err := global.Parse(args); err != nil {
 		return err
 	}
-	bridgeNamed := false
+	bridgeNamed, targetNamed := false, false
 	global.Visit(func(f *flag.Flag) {
+		if f.Name == "session" {
+			targetNamed = true
+		}
 		if f.Name == "container" || f.Name == "display" {
 			bridgeNamed = true
 		}
@@ -341,8 +350,12 @@ func run(ctx context.Context, args []string) error {
 	}
 
 	action := global.Arg(0)
-	if action == "control-link" {
-		return b.controlLink(global.Args()[1:])
+	management := action == "connect" || action == "disconnect" || action == "sessions" || action == "hosts"
+	if targetNamed && (strings.TrimSpace(*target) == "" || management || action == "stream" || bridgeNamed) {
+		return errors.New("use --session NAME_OR_ID with a direct desktop command")
+	}
+	if action == "control-link" && !targetNamed {
+		return b.controlLink(global.Args()[1:], *viewer, "")
 	}
 	// The RDP settings say whether wincontrol connects itself.
 	direct := false
@@ -352,6 +365,9 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		direct = directMode(mode)
+	}
+	if !direct && (targetNamed || management) {
+		return errors.New("sessions require a direct stream service")
 	}
 	if !direct {
 		if _, err := exec.LookPath("docker"); err != nil {
@@ -366,6 +382,20 @@ func run(ctx context.Context, args []string) error {
 		var err error
 		if service, err = newServiceClient(*viewer, b); err != nil {
 			return err
+		}
+	}
+	if management || targetNamed {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, *timeout)
+		defer cancel()
+		if management {
+			return service.manage(ctx, action, global.Args()[1:])
+		}
+		if err := service.target(ctx, *target); err != nil {
+			return err
+		}
+		if action == "control-link" {
+			return b.controlLink(global.Args()[1:], *viewer, service.base.Path)
 		}
 	}
 	if action == "upload" {
@@ -393,16 +423,12 @@ func run(ctx context.Context, args []string) error {
 		if options.NArg() != 0 {
 			return errors.New("usage: wincontrol reconnect [--trust-new-certificate]")
 		}
-		config, err := loadRDPConfig()
-		if err != nil {
-			return err
-		}
 		ctx, cancel := context.WithTimeout(ctx, max(*timeout, 45*time.Second))
 		defer cancel()
 		if service != nil {
 			if err := service.reconnect(ctx, *trustNew); err != nil {
 				if errors.Is(err, errCertificateChanged) {
-					return fmt.Errorf("%w: run wincontrol reconnect --trust-new-certificate", err)
+					return fmt.Errorf("%w: run %s --trust-new-certificate", err, service.reconnectCommand())
 				}
 				return err
 			}
@@ -410,6 +436,10 @@ func run(ctx context.Context, args []string) error {
 			if err == nil {
 				fmt.Println("connected:", line)
 			}
+			return err
+		}
+		config, err := loadRDPConfig()
+		if err != nil {
 			return err
 		}
 		if err := b.reconnectRDP(ctx, config, *trustNew); err != nil {

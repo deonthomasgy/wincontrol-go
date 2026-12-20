@@ -256,6 +256,13 @@ func (s *streamStats) record(now time.Time) {
 	s.lastSent = now
 }
 
+func (v *videoFeed) config() (rdpConfig, error) {
+	if v.direct != nil {
+		return loadRDPConfigFor(v.direct.profile)
+	}
+	return loadRDPConfig()
+}
+
 func (v *videoFeed) status(w http.ResponseWriter, r *http.Request) {
 	result := struct {
 		Live     bool       `json:"live"`
@@ -275,7 +282,7 @@ func (v *videoFeed) status(w http.ResponseWriter, r *http.Request) {
 		Width        int    `json:"width,omitempty"`
 		Height       int    `json:"height,omitempty"`
 	}{}
-	if config, err := loadRDPConfig(); err == nil && config.missing() == "" {
+	if config, err := v.config(); err == nil && config.missing() == "" {
 		result.Reconnect = true
 	}
 	if v.direct != nil {
@@ -416,7 +423,7 @@ func ffmpegWorks(ctx context.Context, input []string, filter string) bool {
 // A host-network bridge feeds the webcam straight from its X display and
 // converts the frames to NV12 on the GPU. Every path writes limited-range
 // NV12, so the camera keeps its format when the feed restarts on another path.
-func cameraLoop(ctx context.Context, b bridge, direct *directSession, setting, url string, fps int) {
+func cameraLoop(ctx context.Context, b bridge, hub *sessionHub, setting, url string, fps int) {
 	const (
 		gpuPath = iota
 		softwarePath
@@ -431,10 +438,13 @@ func cameraLoop(ctx context.Context, b bridge, direct *directSession, setting, u
 		if device := cameraDevice(setting); device != "" {
 			probe, stop := context.WithTimeout(ctx, 5*time.Second)
 			var host, ready bool
-			if direct != nil {
+			if hub.direct {
 				// wincontrol's own connection feeds the webcam from the
 				// Motion JPEG feed.
-				ready = direct.current() != nil
+				hub.mu.Lock()
+				home := hub.live[hub.home]
+				hub.mu.Unlock()
+				ready = home != nil && home.control.feed.direct.current() != nil
 			} else {
 				var err error
 				host, err = b.hostDisplay(probe)
@@ -554,50 +564,16 @@ func serveVideo(ctx context.Context, b bridge, direct bool, timeout time.Duratio
 	url := "http://" + net.JoinHostPort(ip.String(), strconv.Itoa(endpoint.Port))
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var session *directSession
-	if direct {
-		session = startDirect(ctx)
-		defer func() {
-			cancel()
-			<-session.done
-		}()
-	}
-	feed := &videoFeed{ctx: ctx, bridge: b, direct: session, fps: *fps, timeout: timeout, gpu: make(map[bool]*gpuStream), behind: make(map[string]time.Time), fullVideo: *video == "full", readers: make(map[chan []byte]struct{}), streams: make(map[string]*streamStats)}
 	token, err := b.controlToken(strconv.Itoa(endpoint.Port), true)
 	if err != nil {
 		return fmt.Errorf("initialize browser control: %w", err)
 	}
-	mux := http.NewServeMux()
-	control := &desktopControl{feed: feed, token: token, slot: make(chan struct{}, 1), worker: inputWorker{bridge: b}}
-	defer control.close()
-	mux.HandleFunc("GET /hosts", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(hostsPage)
-	})
-	mux.HandleFunc("GET /api/hosts", control.savedHosts)
-	mux.HandleFunc("POST /api/hosts", control.savedHosts)
-	mux.HandleFunc("DELETE /api/hosts", control.savedHosts)
-	mux.HandleFunc("POST /api/hosts/{id}/connect", control.connectHost)
-	mux.HandleFunc("GET /api/hosts/scan", control.scanHosts)
-	mux.HandleFunc("GET /input", control.serve)
-	mux.HandleFunc("POST /rdp/reconnect", control.reconnect)
-	mux.HandleFunc("POST /rdp/resolution", control.changeResolution)
-	mux.HandleFunc("POST /screenshot", feed.screenshotHandler())
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(viewer)
-	})
-	mux.HandleFunc("GET /stream.mjpeg", feed.stream)
-	mux.HandleFunc("GET /desktop.mp4", feed.gpuVideo)
-	mux.HandleFunc("GET /frames", feed.stream)
-	mux.HandleFunc("GET /pixels", feed.pixels)
-	mux.HandleFunc("GET /status", feed.status)
-	mux.HandleFunc("GET /audio", control.streamAudio)
-	mux.HandleFunc("GET /api/upload", control.uploadFile)
-	mux.HandleFunc("POST /api/upload", control.uploadFile)
-	mux.HandleFunc("GET /api/state", control.apiState)
-	mux.HandleFunc("GET /api/screenshot", control.apiScreenshot)
-	mux.HandleFunc("POST /api/input", control.apiInput)
+	hub := &sessionHub{ctx: ctx, bridge: b, token: token, direct: direct, fps: *fps, timeout: timeout, fullVideo: *video == "full"}
+	if err := hub.start(); err != nil {
+		return fmt.Errorf("start desktop: %w", err)
+	}
+	defer hub.close()
+	mux := hub.routes()
 	server := &http.Server{
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
 			return context.WithValue(ctx, videoConnKey{}, conn)
@@ -636,7 +612,7 @@ func serveVideo(ctx context.Context, b bridge, direct bool, timeout time.Duratio
 		camera.Add(1)
 		go func() {
 			defer camera.Done()
-			cameraLoop(ctx, b, session, *device, url+"/stream.mjpeg", *fps)
+			cameraLoop(ctx, b, hub, *device, url+"/stream.mjpeg", *fps)
 		}()
 	}
 	stopped := make(chan struct{})
@@ -653,7 +629,6 @@ func serveVideo(ctx context.Context, b bridge, direct bool, timeout time.Duratio
 	cancel()
 	<-stopped
 	camera.Wait()
-	feed.workers.Wait()
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

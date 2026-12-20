@@ -57,6 +57,12 @@ func readPrivate(path string) ([]byte, error) {
 }
 
 func loadRDPConfig() (rdpConfig, error) {
+	return loadRDPConfigFor("")
+}
+
+// Every retry reads the same saved profile, even if the next startup
+// desktop has changed. Bridge mode still uses the selected profile.
+func loadRDPConfigFor(profile string) (rdpConfig, error) {
 	var c rdpConfig
 	path, err := rdpConfigPath()
 	if err != nil {
@@ -155,7 +161,7 @@ func loadRDPConfig() (rdpConfig, error) {
 			c.password = os.Getenv("WINDOWS_RDP_PASSWORD")
 		}
 	}
-	if err := applyActiveHost(&c); err != nil {
+	if err := applySavedHost(&c, profile); err != nil {
 		return c, err
 	}
 	// FreeRDP reads one argument per line.

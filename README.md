@@ -34,7 +34,7 @@ The container:
 - runs as your user (`WINCONTROL_UID`/`WINCONTROL_GID`, default 1000) with the `video` and `render` groups (`WINCONTROL_VIDEO_GID`/`WINCONTROL_RENDER_GID`, default 44 and 115) for the webcam and the GPU;
 - sees your home directory and `/tmp` at the same paths, so it reads `~/.config/wincontrol/rdp.conf`, keeps trusted certificates in `~/.config/wincontrol/freerdp`, and runs Mirage from `~/.local/bin/cactus` for `--details`. Screenshot paths and the working directory must be under one of those two; the wrapper refuses other screenshot paths, which would otherwise stay inside the container;
 - uses the host network, so the viewer is on port 8765 as before and Windows is reached as from the host;
-- keeps the control credential in `~/.local/state/wincontrol`, so control links survive restarts. To revoke every control link, delete `~/.local/state/wincontrol/wincontrol/*.token`, run `docker restart wincontrol`, and get a new link with `wincontrol control-link`;
+- keeps the control credential in `~/.local/state/wincontrol`, so the base control link survives restarts. To revoke every control link, delete `~/.local/state/wincontrol/wincontrol/*.token`, run `docker restart wincontrol`, and get a new link with `wincontrol control-link`;
 - mounts `/dev` and may use only video4linux and DRI devices, so a loopback camera created later is picked up;
 - restarts with Docker, at boot included. Give the password with `password-file` in the settings: the container does not see your shell's environment.
 
@@ -79,9 +79,47 @@ The commands reach the connection through the stream service at `http://127.0.0.
 
 Use `wincontrol --help` for the command reference.
 
+## Working with multiple desktops
+
+One direct stream service can keep several RDP or VNC desktops connected. Open a private control link, choose **Saved hosts**, then **Connect** for another profile. **Open** returns to an existing session. The desktop links in the toolbar switch only this tab. Open a link in a new tab to keep both pictures visible. Closing a tab leaves its connection running.
+
+Each profile has one connection shared by everyone viewing it. **Disconnect** on a host card closes that connection for all viewers and agents using it. Other desktops stay connected. Disconnect before editing or deleting a profile. Two profiles for the same Windows login can still compete for the same Windows session.
+
+Agents can select a desktop for each command. Quote names with spaces and put `--session` before the command.
+
+```sh
+wincontrol hosts
+wincontrol connect 'Test console'
+wincontrol sessions --json
+wincontrol --session 'Test console' status
+wincontrol --session 'Office PC' shot office.png
+wincontrol --session 'Test console' control-link
+wincontrol disconnect 'Test console'
+```
+
+- `hosts` and `sessions` accept `--json`. Use a saved **host ID** with `connect`. Running it twice reuses the same connection.
+- `--session` and `disconnect` take a live **session ID** or an exact, unique name. A command resolves its target once, including input, OCR waits, and the final screenshot. Use the session ID for a sequence of commands that should stop if someone closes and reopens the desktop.
+- Reconnects and network retries keep the session ID. Disconnecting or restarting the service invalidates the ID and its viewer URL. Open a fresh link from **Saved hosts**. Stale commands fail without sending input to another desktop.
+- The **Default** desktop serves the base viewer URL, the webcam and commands without `--session`. Disconnecting it leaves those routes offline until that profile is opened again. **Use on startup** chooses the default for the next service start. Only that profile opens automatically. The original `rdp.conf` desktop is available with `wincontrol connect config` when there is no saved profile named `config`.
+- The default desktop remains publicly viewable on the configured listener. The control link grants access to **all** desktops, even if its initial URL points at only one session. The legacy bridge supports one desktop.
+
+### Session HTTP API
+
+Send the existing control credential in `X-WinControl-Control` for all the following requests. Browser requests must be same-origin. Keep the credential private and out of the URL query string.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/hosts` | Saved host IDs and names, password-presence flags and the startup profile in `active`. |
+| `POST /api/hosts/{hostID}/connect` | Starts connecting (201) or returns the existing session (200). Both return a session object. |
+| `POST /api/hosts/{hostID}/startup` | Saves the next startup choice (204). Use `config` for `rdp.conf`. |
+| `GET /api/sessions` | Open sessions with `id`, `profile`, `name`, `default`, protocol and desktop state. Check `connected` or `waiting` after an asynchronous connect. |
+| `DELETE /api/sessions/{sessionID}` | Closes just this session (204). An already closed ID returns 410. |
+
+Use `/s/{sessionID}/` for the viewer. Prefix desktop routes with `/s/{sessionID}`, including `/api/state`, `/api/screenshot?format=png`, `/api/input`, `/api/upload`, `/rdp/resolution`, `/rdp/reconnect`, `/status`, video and audio. Scoped media also requires the header. The input WebSocket authenticates in its first message. During disconnect cleanup an immediate reopen can return 409. Wait for cleanup before retrying.
+
 ## Live desktop and virtual webcam
 
-Run `wincontrol stream` to serve the desktop at `http://HOST:8765/` and attach a Linux virtual webcam when it becomes available. The default listener is `0.0.0.0:8765`. Anyone who can reach the port can view the desktop. The viewer supports full screen. Video applications can also read the Motion JPEG feed at `/stream.mjpeg` or the H.264 feed at `/desktop.mp4?video=full`. Plain `/desktop.mp4` is timed for the browser viewer: it places each frame it sends one frame interval after the last, however much time passed, so it does not suit recording or timed playback.
+Run `wincontrol stream` to serve the desktop at `http://HOST:8765/` and attach a Linux virtual webcam when it becomes available. The default listener is `0.0.0.0:8765`. Anyone who can reach the port can view the default desktop. The viewer supports full screen. Video applications can also read the Motion JPEG feed at `/stream.mjpeg` or the H.264 feed at `/desktop.mp4?video=full`. Plain `/desktop.mp4` is timed for the browser viewer: it places each frame it sends one frame interval after the last, however much time passed, so it does not suit recording or timed playback.
 
 ```sh
 wincontrol stream --listen 0.0.0.0:8765 --fps 60 --video diff
@@ -164,7 +202,7 @@ WinControl redirects an isolated **Uploads** drive into its built-in RDP connect
 
 ## Saved hosts
 
-Open **Saved hosts** from the viewer to add, edit, search, and connect to Windows and Linux hosts. Select **Windows · RDP** or **Linux · VNC over SSH** in the **Connection** field. Existing profiles use RDP. Each profile stores its connection type, address, username, and optional resolution. Windows profiles also store the domain and RDP password. Linux profiles use the SSH login and an optional VNC password. Profiles are stored in a private hosts.json beside rdp.conf. Connecting selects that profile for subsequent reconnects and service restarts, overriding the connection credentials from rdp.conf and environment variables. The service shares one connection across viewers, so switching hosts changes everyone’s desktop. Profile management requires the private control link and a direct stream service.
+Open **Saved hosts** from the viewer to add, edit, search, and connect to Windows and Linux hosts. Select **Windows · RDP** or **Linux · VNC over SSH** in the **Connection** field. Existing profiles use RDP. Each profile stores its connection type, address, username, and optional resolution. Windows profiles also store the domain and RDP password. Linux profiles use the SSH login and an optional VNC password. Profiles are stored in a private `hosts.json` beside `rdp.conf`. Each open session reads its own saved credentials on reconnect. [Working with multiple desktops](#working-with-multiple-desktops) explains the session controls and startup choice. Profile management requires the private control link and a direct stream service.
 
 **Scan network** checks a private IPv4 subnet of /24 or smaller from the WinControl server. Select RDP to check port 3389 or SSH to check port 22. An SSH result identifies a candidate Linux host. Its loopback VNC listener is checked when you connect. The scan uses up to 64 concurrent probes. A typical scan completes within four seconds. Choose **Add host** on a result to enter its credentials and save it.
 
@@ -197,7 +235,7 @@ The browser defaults to **Video: Lossless** for Linux. It receives the VNC deskt
 
 At whole-number display scales, the viewer copies pixels exactly. For fractional enlargements, it smooths uneven strokes and lightly sharpens text and icons. During large changes such as scrolling, sharpening resumes when the picture settles. Views above 16 megapixels use smooth scaling alone to limit browser memory use.
 
-The service connects to the remote loopback listener through an SSH tunnel. It supports RFB 3.3, 3.7 and 3.8, shared sessions, and classic VNC password authentication. A saved, selected profile overrides the settings file.
+The service connects to the remote loopback listener through an SSH tunnel. It supports RFB 3.3, 3.7 and 3.8, shared sessions, and classic VNC password authentication. An open saved profile overrides the settings file for that session. If VNC shows a virtual machine console, SSH-based uploads, audio and display resizing address the SSH host. Use RDP to the guest for Windows drive redirection.
 
 - **Resolution** selects an existing XRandR mode on the X display accessible to the SSH account (`DISPLAY`, default `:0`). It changes the console for everyone viewing that display.
 - **Sound** streams the default playback monitor over SSH. The desktop account needs `pactl` and `parec` with a PulseAudio or PipeWire-Pulse server. WinControl tries to start PulseAudio on demand when the default sink is unavailable.

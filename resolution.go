@@ -104,7 +104,7 @@ func (c *desktopControl) changeResolution(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	config, err := loadRDPConfig()
+	config, err := c.feed.config()
 	if err == nil && config.missing() != "" {
 		err = errors.New(config.missing())
 	}
