@@ -14,6 +14,7 @@ package() { # NAME [GO BUILD ARGUMENTS]
 	go build -trimpath -ldflags "-s -w -X main.version=$version" "$@" -o "dist/$name/wincontrol" .
 	[ "$("dist/$name/wincontrol" version)" = "wincontrol $version" ]
 	cp -r README.md docs "dist/$name/"
+	cp fonts/OFL.txt "dist/$name/font-license.txt"
 	tar -C dist --owner=0 --group=0 -czf "dist/$name.tar.gz" "$name"
 }
 

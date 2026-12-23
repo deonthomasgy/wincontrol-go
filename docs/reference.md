@@ -83,9 +83,9 @@ Use `wincontrol --help` for the command reference.
 
 ## Working with multiple desktops
 
-One direct stream service can keep several RDP or VNC desktops connected. Open a private control link, choose **Saved hosts**, then **Connect** for another profile. **Open** returns to an existing session. The desktop links in the toolbar switch only this tab. Open a link in a new tab to keep both pictures visible. Closing a tab leaves its connection running.
+One direct stream service can keep several RDP or VNC desktops connected. Open a private control link, choose **Desktops**, then **Connect** for another profile. **Open** returns to an existing session. The small live pictures beside the desktop switch only this tab. They refresh every few seconds. Open a link in a new tab to keep both pictures visible. Closing a tab leaves its connection running.
 
-Each profile has one connection shared by everyone viewing it. **Disconnect** on a host card closes that connection for all viewers and agents using it. Other desktops stay connected. Disconnect before editing or deleting a profile. Two profiles for the same Windows login can still compete for the same Windows session.
+Each profile has one connection shared by everyone viewing it. **Disconnect** on the **Desktops** page closes that connection for all viewers and agents using it. Other desktops stay connected. Disconnect before editing or deleting a profile. Two profiles for the same Windows login can still compete for the same Windows session.
 
 Agents can select a desktop for each command. Quote names with spaces and put `--session` before the command.
 
@@ -101,8 +101,8 @@ wincontrol disconnect 'Test console'
 
 - `hosts` and `sessions` accept `--json`. Use a saved **host ID** with `connect`. Running it twice reuses the same connection.
 - `--session` and `disconnect` take a live **session ID** or an exact, unique name. A command resolves its target once, including input, OCR waits, and the final screenshot. Use the session ID for a sequence of commands that should stop if someone closes and reopens the desktop.
-- Reconnects and network retries keep the session ID. Disconnecting or restarting the service invalidates the ID and its viewer URL. Open a fresh link from **Saved hosts**. Stale commands fail without sending input to another desktop.
-- The **Default** desktop serves the base viewer URL, the webcam and commands without `--session`. Disconnecting it leaves those routes offline until that profile is opened again. **Use on startup** chooses the default for the next service start. Only that profile opens automatically. The original `rdp.conf` desktop is available with `wincontrol connect config` when there is no saved profile named `config`.
+- Reconnects and network retries keep the session ID. Disconnecting or restarting the service invalidates the ID and its viewer URL. Open a fresh link from **Desktops**. Stale commands fail without sending input to another desktop.
+- The **Default** desktop serves the base viewer URL, the webcam and commands without `--session`. Disconnecting it leaves those routes offline until that profile is opened again. **Open this one at startup** chooses the default for the next service start. Only that profile opens automatically. The original `rdp.conf` desktop is available with `wincontrol connect config` when there is no saved profile named `config`.
 - The default desktop remains publicly viewable on the configured listener. The control link grants access to **all** desktops, even if its initial URL points at only one session. The legacy bridge supports one desktop.
 
 ### Session HTTP API
@@ -117,7 +117,7 @@ Send the existing control credential in `X-WinControl-Control` for all the follo
 | `GET /api/sessions` | Open sessions with `id`, `profile`, `name`, `default`, protocol and desktop state. Check `connected` or `waiting` after an asynchronous connect. |
 | `DELETE /api/sessions/{sessionID}` | Closes just this session (204). An already closed ID returns 410. |
 
-Use `/s/{sessionID}/` for the viewer. Prefix desktop routes with `/s/{sessionID}`, including `/api/state`, `/api/screenshot?format=png`, `/api/input`, `/api/upload`, `/rdp/resolution`, `/rdp/reconnect`, `/status`, video and audio. Scoped media also requires the header. The input WebSocket authenticates in its first message. During disconnect cleanup an immediate reopen can return 409. Wait for cleanup before retrying.
+Use `/s/{sessionID}/` for the viewer. Prefix desktop routes with `/s/{sessionID}`, including `/api/state`, `/api/screenshot?format=png` (add `&width=240` for a smaller picture), `/api/input`, `/api/upload`, `/rdp/resolution`, `/rdp/reconnect`, `/status`, video and audio. Scoped media also requires the header. The input WebSocket authenticates in its first message. During disconnect cleanup an immediate reopen can return 409. Wait for cleanup before retrying.
 
 ## Live desktop and virtual webcam
 
@@ -171,7 +171,7 @@ Without a working GPU path, WinControl falls back to software and logs the reaso
 
 ## Browser input
 
-The viewer scales the desktop to fill the window and keeps its shape. **1:1** displays one remote desktop pixel per CSS pixel. At 100% browser zoom, a 1920 × 1080 desktop spans the width of a 1920-point Mac display, including on Retina. Smaller windows scroll. Choose **Fit** to see the entire desktop at once. The browser remembers the choice.
+The viewer scales the desktop to fill the window and keeps its shape. Open **Display** and choose **Actual size** to display one remote desktop pixel per CSS pixel. At 100% browser zoom, a 1920 × 1080 desktop spans the width of a 1920-point Mac display, including on Retina. Smaller windows scroll. Choose **Fit window** to see the entire desktop at once. The browser remembers the choice.
 
 To control the desktop, run this on the WinControl host, using the viewer address you open in your browser:
 
@@ -179,18 +179,18 @@ To control the desktop, run this on the WinControl host, using the viewer addres
 wincontrol control-link http://192.168.1.10:8765
 ```
 
-Open the private link once. The browser remembers access for that viewer address. Click the desktop to focus the remote keyboard, then type. Hold the left mouse button and drag to draw a selection box or move an item. Left, middle, and right clicks, the mouse wheel, two-finger trackpad scrolling, navigation keys, modifier shortcuts, and pasting text are supported. Scrolling moves the remote pointer to wherever you point and scrolls there. Shift with the wheel scrolls sideways, and Ctrl with the wheel still zooms the page. An amber outline marks a desktop that is receiving your input. **View** returns the tab to viewing and **Control** resumes input. When video stops arriving, the viewer dims the last frame and holds input until the picture is live again. The base viewer URL opens in viewing mode in browsers that have not opened the private link.
+Open the private link once. The browser remembers access for that viewer address. Click the desktop to focus the remote keyboard, then type. Hold the left mouse button and drag to draw a selection box or move an item. Left, middle, and right clicks, the mouse wheel, two-finger trackpad scrolling, navigation keys, modifier shortcuts, and pasting text are supported. Scrolling moves the remote pointer to wherever you point and scrolls there. Shift with the wheel scrolls sideways, and Ctrl with the wheel still zooms the page. Amber appears only while the desktop is receiving your input: around the picture, on its small picture and on the **Control** button. **Watch** stops your input and **Control** resumes it. When video stops arriving, the viewer dims the last frame and holds input until the picture is live again. The base viewer URL opens in viewing mode in browsers that have not opened the private link.
 
-Two mouse options sit beside the View and Control switch, and each browser remembers its own:
+Two options sit under **Mouse**, and each browser remembers its own:
 
-- **Capture mouse** makes the desktop's pointer follow yours as it moves over the picture, so menus and buttons react to hovering. Without it the pointer moves only when you click or drag.
-- **Smooth mouse** makes the desktop's pointer glide to a new place instead of jumping there. The glide starts and stops gently, bows slightly off the straight line, and takes up to 0.4 seconds for a long trip. It applies to clicks, the start of a drag, and captured movement of 16 pixels or more.
+- **Follow my pointer** makes the desktop's pointer follow yours as it moves over the picture, so menus and buttons react to hovering. Without it the pointer moves only when you click or drag.
+- **Glide to clicks** makes the desktop's pointer glide to a new place instead of jumping there. The glide starts and stops gently, bows slightly off the straight line, and takes up to 0.4 seconds for a long trip. It applies to clicks, the start of a drag, and followed movement of 16 pixels or more.
 
 The link grants input access to its holder. The service uses HTTP on the configured LAN listener. Use a trusted network or a protected tunnel. Input travels over one WebSocket per viewer and runs in the order sent. Clicks are rejected if the desktop dimensions have changed since the displayed frame. After a failed input, the viewer shows the reason and the server discards whatever that viewer sent before it saw the failure. A viewer that disconnects during a drag releases the mouse button.
 
-Use **Resolution** in the viewer to change the remote desktop itself. Choose a preset, enter dimensions, or select **Match this window**. If Windows cannot resize the live session, **Apply and reconnect** requests the size at connection time. WinControl remembers the last applied size for that target while the service runs. Edit a saved host's resolution to set its default across service restarts.
+Use **Desktop resolution** under **Display** to change the remote desktop itself. Choose a preset, select **Match this window**, or choose **Custom…** and enter dimensions. If Windows cannot resize the live session, **Apply and reconnect** requests the size at connection time. WinControl remembers the last applied size for that target while the service runs. Edit a saved desktop's resolution to set its default across service restarts.
 
-If another RDP client takes over the session, click **Take over session** on the waiting screen to reclaim it using the configured account. It can disconnect the other client. To select a resolution before reclaiming the session, use **Resolution** and choose **Apply and take over**.
+If another RDP client takes over the session, click **Take over session** on the waiting screen to reclaim it using the configured account. It can disconnect the other client. To select a resolution before reclaiming the session, choose it under **Display** and select **Apply and take over**.
 
 ### Listen to Windows
 
@@ -198,19 +198,19 @@ Open the private control link and click **Sound off** to start listening to the 
 
 ### Upload files to Windows
 
-Click **Upload file** in the viewer, choose a file, and open the returned path in Windows File Explorer. Pi and other command-line clients can use `wincontrol upload FILE`. The command prints the path, for example `\\tsclient\Uploads\report.pdf`.
+Click **Send file** in the viewer, choose a file, and open the returned path in Windows File Explorer. Pi and other command-line clients can use `wincontrol upload FILE`. The command prints the path, for example `\\tsclient\Uploads\report.pdf`.
 
 WinControl redirects an isolated **Uploads** drive into its built-in RDP connection. Copy files to a Windows folder to keep them after that connection ends. A host must allow RDP drive redirection. Each upload accepts up to 512 MiB, and the Docker wrapper reads source files under your home directory or `/tmp`.
 
-## Saved hosts
+## Saved desktops
 
-Open **Saved hosts** from the viewer to add, edit, search, and connect to Windows and Linux hosts. Select **Windows · RDP** or **Linux · VNC over SSH** in the **Connection** field. Existing profiles use RDP. Each profile stores its connection type, address, username, and optional resolution. Windows profiles also store the domain and RDP password. Linux profiles use the SSH login and an optional VNC password. Profiles are stored in a private `hosts.json` beside `rdp.conf`. Each open session reads its own saved credentials on reconnect. [Working with multiple desktops](#working-with-multiple-desktops) explains the session controls and startup choice. Profile management requires the private control link and a direct stream service.
+Open **Desktops** from the viewer to add, edit, search, and connect to Windows and Linux computers. **Open now** shows a live picture of each connected desktop, and **Not connected** lists the rest. To add one, choose **Add desktop**, then **Windows, over RDP** or **Linux, VNC over SSH**. Existing profiles use RDP. Each profile stores its connection type, address, username, and optional resolution. Windows profiles also store the domain and RDP password. Linux profiles use the SSH login and an optional VNC password. Profiles are stored in a private `hosts.json` beside `rdp.conf`. Each open session reads its own saved credentials on reconnect. [Working with multiple desktops](#working-with-multiple-desktops) explains the session controls and startup choice. Profile management requires the private control link and a direct stream service.
 
-**Scan network** checks a private IPv4 subnet of /24 or smaller from the WinControl server. Select RDP to check port 3389 or SSH to check port 22. An SSH result identifies a candidate Linux host. Its loopback VNC listener is checked when you connect. The scan uses up to 64 concurrent probes. A typical scan completes within four seconds. Choose **Add host** on a result to enter its credentials and save it.
+**Scan**, beside the form, checks a private IPv4 subnet of /24 or smaller from the WinControl server. It looks for Windows on port 3389 and SSH on port 22. An SSH result identifies a candidate Linux host. Its loopback VNC listener is checked when you connect. The scan uses up to 64 concurrent probes. A typical scan completes within four seconds. Choose a result to fill in its address and type, then enter its credentials and save it.
 
 ## Connecting to Linux
 
-In **Saved hosts**, choose **Linux · VNC over SSH**. Enter the SSH hostname or IP address, the SSH username, and the VNC port on the remote machine (default 5900). The optional port in the **SSH address** field is the SSH port. A VNC password, when required, belongs in the separate **VNC password** field.
+Under **Desktops**, choose **Add desktop**, then **Linux, VNC over SSH**. Enter the SSH hostname or IP address, the SSH username, and the VNC port on the remote machine (default 5900). The optional port in the **SSH address** field is the SSH port. A VNC password, when required, belongs in the separate **VNC password** field.
 
 WinControl uses OpenSSH as the account running the stream service. Confirm that account can sign in with a key or agent and has verified the SSH host key in its known-hosts file. The Docker image includes the SSH client and Compose mounts the service user's home directory. An agent-only key also needs its agent socket and `SSH_AUTH_SOCK` in the container.
 
@@ -233,15 +233,15 @@ password-file = ~/.config/wincontrol/vnc-password
 size = 1536x960
 ```
 
-The browser defaults to **Video: Lossless** for Linux. It receives the VNC desktop’s original RGB values and updates only the region that changed. **1:1** maps each desktop pixel to one CSS pixel. **Fit** resizes the picture to the window. The Video button also offers compressed video for high-motion content or slower links.
+The browser defaults to **Lossless** video for Linux. It receives the VNC desktop’s original RGB values and updates only the region that changed. **Actual size** maps each desktop pixel to one CSS pixel. **Fit window** resizes the picture to the window. **Display** also offers compressed video for high-motion content or slower links: **Changes only** and **Every frame**.
 
 At whole-number display scales, the viewer copies pixels exactly. For fractional enlargements, it smooths uneven strokes and lightly sharpens text and icons. During large changes such as scrolling, sharpening resumes when the picture settles. Views above 16 megapixels use smooth scaling alone to limit browser memory use.
 
 The service connects to the remote loopback listener through an SSH tunnel. It supports RFB 3.3, 3.7 and 3.8, shared sessions, and classic VNC password authentication. An open saved profile overrides the settings file for that session. If VNC shows a virtual machine console, SSH-based uploads, audio and display resizing address the SSH host. Use RDP to the guest for Windows drive redirection.
 
-- **Resolution** selects an existing XRandR mode on the X display accessible to the SSH account (`DISPLAY`, default `:0`). It changes the console for everyone viewing that display.
+- **Desktop resolution** selects an existing XRandR mode on the X display accessible to the SSH account (`DISPLAY`, default `:0`). It changes the console for everyone viewing that display.
 - **Sound** streams the default playback monitor over SSH. The desktop account needs `pactl` and `parec` with a PulseAudio or PipeWire-Pulse server. WinControl tries to start PulseAudio on demand when the default sink is unavailable.
-- **Upload file** and `wincontrol upload FILE` save files in the SSH user's `~/Uploads` directory and return the absolute remote path. Files persist after disconnect. Existing files are preserved.
+- **Send file** and `wincontrol upload FILE` save files in the SSH user's `~/Uploads` directory and return the absolute remote path. Files persist after disconnect. Existing files are preserved.
 
 ## Connecting to Windows
 
@@ -266,7 +266,7 @@ The password comes from `WINCONTROL_RDP_PASSWORD`, then `password` or `password-
 
 The service keeps the connection up. When it drops, for example when Windows restarts or the network fails, the service connects again, waiting a little longer after each failure, up to 30 seconds. A sign-out counts as a drop too, since restarting Windows signs the session out first; connecting again signs in afresh. It does not try again when retrying cannot help or could lock the account: a rejected password, a locked or disabled account, a changed certificate, another connection taking over the session, or the session being disconnected from within Windows. The viewer's waiting screen then says why, and commands fail at once with the reason instead of waiting. `wincontrol reconnect`, or **Reconnect** in the viewer, connects again at once. Reconnecting a live desktop asks first; programs on the desktop keep running.
 
-The viewer shows **Reconnect** in the toolbar, and **Reconnect RDP** on the waiting screen when the desktop is away, once the settings are complete and the page has the control link.
+The viewer shows **Reconnect** under **Display**, and **Reconnect now** on the waiting screen when the desktop is away, once the settings are complete and the page has the control link.
 
 wincontrol trusts a server's certificate the first time and refuses a different one later; it keeps the certificates in `~/.config/wincontrol/freerdp/server`. Windows renews its own RDP certificate from time to time, so a refusal is usually harmless, but it can also mean the connection is being intercepted. The viewer then asks whether to trust the new certificate; on the command line, run `wincontrol reconnect --trust-new-certificate`.
 

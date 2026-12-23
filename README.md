@@ -4,11 +4,11 @@ Control Windows and Linux desktops from a browser or the command line.
 
 WinControl is a Go service that runs on Linux. It connects to Windows over RDP and to Linux over VNC through SSH, keeps those connections open, and gives people and scripts the same live desktops.
 
-![The WinControl viewer showing a live Linux desktop, with links to two open desktops in the toolbar](docs/images/viewer.png)
+![The WinControl viewer showing a live Linux desktop, with small live pictures of two open desktops beside it](docs/images/viewer.png)
 
 ## Features
 
-- **Browser viewer.** Mouse, keyboard, scrolling, full screen, and Fit or 1:1 scaling.
+- **Browser viewer.** Mouse, keyboard, scrolling, full screen, and a picture that fits the window or shows at actual size.
 - **Several desktops at once.** Switch between them per tab. Closing a tab leaves the connection running.
 - **Commands for scripts and agents.** Click, type, press keys, take screenshots, and wait for text to appear on screen using OCR.
 - **GPU video.** H.264 through VAAPI, with JPEG as a fallback. Linux desktops can also use a lossless mode.
@@ -18,13 +18,13 @@ WinControl is a Go service that runs on Linux. It connects to Windows over RDP a
 
 ## Screenshots
 
-Switch desktops from the toolbar:
+Switch desktops from the live pictures on the left:
 
 ![The viewer switched to a second desktop with a terminal open](docs/images/second-desktop.png)
 
-| Saved hosts | Add a host |
+| Desktops | Add a desktop |
 | --- | --- |
-| ![Saved hosts page listing two connected desktops and two that are not connected](docs/images/saved-hosts.png) | ![Form for adding a desktop that uses VNC over SSH](docs/images/add-host.png) |
+| ![Desktops page with live pictures of two open desktops and a list of two that are not connected](docs/images/saved-hosts.png) | ![Form for adding a desktop that uses VNC over SSH](docs/images/add-host.png) |
 
 The desktops shown are demo containers.
 
@@ -44,7 +44,7 @@ install -m 755 docker/wincontrol ~/.local/bin/wincontrol
 wincontrol control-link
 ```
 
-Open the printed link in a browser on the same machine, choose **Saved hosts**, then **Add host**. For another computer, pass the address you will use, such as `wincontrol control-link http://192.168.1.10:8765`.
+Open the printed link in a browser on the same machine, choose **Desktops**, then **Add desktop**. For another computer, pass the address you will use, such as `wincontrol control-link http://192.168.1.10:8765`.
 
 The container runs as user and group 1000 and mounts your home directory. If your IDs differ, set the variables described in the [Docker reference](docs/reference.md#docker).
 

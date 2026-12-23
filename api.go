@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -41,7 +42,16 @@ func (c *desktopControl) apiScreenshot(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "format must be jpeg, png, or webp", http.StatusBadRequest)
 		return
 	}
-	image, err := c.feed.direct.screenshot(r.Context(), format)
+	// The pages show a small live picture of every open desktop.
+	width := 0
+	if value := r.URL.Query().Get("width"); value != "" {
+		var err error
+		if width, err = strconv.Atoi(value); err != nil || width < 16 || width > 4096 {
+			http.Error(w, "width must be 16 to 4096 pixels", http.StatusBadRequest)
+			return
+		}
+	}
+	image, err := c.feed.direct.screenshot(r.Context(), format, width)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, errNotConnected) {

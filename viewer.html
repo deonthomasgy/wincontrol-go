@@ -4,144 +4,237 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WinControl · Remote desktop</title>
 <style>
-* { box-sizing: border-box }
+/* Amber means one thing on this page: your keyboard and mouse are going to
+   the desktop. Nothing else uses it. The greys are neutral so they do not
+   tint how the remote picture looks. */
+@font-face { font-family:"Atkinson Hyperlegible Next"; src:url(/font.woff2) format("woff2"); font-weight:400 700; font-display:swap }
+:root { --surround:#232527; --panel:#35383c; --well:#1b1d1f; --raised:#5a5f65; --hover:#474b50; --line:#54595f; --edge:#7c8288; --ink:#f4f5f6; --soft:#cdd1d6; --amber:#ffb224; --live:#5fdb9c; --rail:140px; color-scheme:dark }
+* { box-sizing:border-box }
 [hidden] { display:none !important }
-html, body { margin: 0; height: 100%; background: #0b0d10; color: #e8ecf0; font: 14px/1.4 system-ui,sans-serif }
-body { display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns:minmax(0,1fr) }
-svg { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
-header { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; padding:.5rem 1rem; background:#15191e; border-bottom:1px solid #262d35 }
-#session, #tools { display:flex; flex-wrap:wrap; align-items:center }
-#session { gap:.4rem .9rem; margin-right:auto; min-height:40px; min-width:0 }
-#desktop-title { overflow-wrap:anywhere }
-#desktops { display:flex; align-items:center; gap:.45rem; flex:1 1 min(25rem,100%); min-inline-size:0; overflow-x:auto; padding:.25rem }
-#desktops a { display:inline-flex; align-items:center; gap:.65rem; flex:none; padding:.45rem .75rem; min-block-size:36px; max-inline-size:min(26rem,76vw); color:#d0dae5; text-decoration:none; border:1px solid #465464; border-radius:8px }
-#desktops a span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
-#desktops a small { color:#ffce7d; font-size:.86rem }
-#desktops a[data-connected] small { color:#74dda9 }
-#desktops a:hover { background:#28323d }
-#desktops a[aria-current] { border-color:#ffb224; background:#342915; font-weight:600; color:#fff0cd }
-header a:focus-visible { outline:2px solid #ffce7d; outline-offset:1px }
-#saved-hosts { color:inherit; padding:.6rem }
-@media (pointer:coarse) { #desktops a { min-block-size:48px } }
-#tools { gap:.5rem }
-h1 { display:flex; align-items:center; gap:.6rem; margin:0; font-size:1rem; font-weight:600 }
-h1 svg { width:20px; height:20px; color:#9aa7b4 }
-#status { display:inline-flex; align-items:center; gap:.55rem; padding:.25rem .8rem .25rem .65rem; border-radius:99px; background:#1e262d; font-size:.93rem; font-weight:500; white-space:nowrap }
-#status::before { content:""; width:8px; height:8px; border-radius:50%; background:#6b7885 }
-#status[data-state=live]::before { background:#3dd68c }
-#status[data-state=waiting] { background:#2e2410; color:#ffd27a }
-#status[data-state=waiting]::before { background:none; border:2px solid #ffb224 }
-#metrics { display:flex; gap:.9rem; font:12px ui-monospace,monospace; color:#9aa7b4; font-variant-numeric:tabular-nums; white-space:nowrap }
-button, #save-shot { display:inline-flex; align-items:center; gap:.5rem; height:40px; padding:0 .9rem; font:inherit; font-weight:500; color:inherit; text-decoration:none; white-space:nowrap; border:1px solid #36414c; border-radius:8px; background:transparent; cursor:pointer }
-button:hover, button:focus-visible { background:#232c35 }
+html, body { margin:0; height:100%; background:var(--surround); color:var(--ink); font:15px/1.35 "Atkinson Hyperlegible Next","Segoe UI",system-ui,sans-serif }
+body { display:grid; grid-template:minmax(0,1fr) / var(--rail) minmax(0,1fr) }
+svg { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round }
+h1, h2, p { margin:0 }
+button, input, select { font:inherit; color:inherit }
+button { cursor:pointer }
 button:disabled { opacity:.55; cursor:default }
-#sound[aria-pressed=true] { background:#2b343d; color:#fff }
-button.icon { width:40px; padding:0; justify-content:center }
-button.quiet { border-color:transparent; color:#c5ced6 }
-.segments { display:inline-flex; border:1px solid #36414c; border-radius:8px }
-.segments button { height:38px; border:0; border-radius:7px; color:#c5ced6 }
-.segments button[aria-pressed=true] { background:#2b343d; color:#fff }
-#mode #control[aria-pressed=true] { background:#ffb224; color:#1a1300; font-weight:600 }
-body[data-stale] #mode #control[aria-pressed=true] { background:#3a2f16; color:#ffd27a }
-.rule { width:1px; height:28px; margin:0 .25rem; background:#262d35 }
-#mode-hint { font-size:.93rem; color:#9aa7b4 }
-#mode-hint:empty { display:none }
-#view-only { display:inline-flex; align-items:center; gap:.25rem .65rem; min-height:40px; padding:.25rem .9rem; border:1px dashed #4a5763; border-radius:8px; color:#c5ced6 }
-#view-only b { font-weight:600; color:#e8ecf0 }
-#view-only span { font-size:.93rem; color:#9aa7b4 }
+:is(a,button,input,select,summary):focus-visible { outline:3px solid var(--ink); outline-offset:2px }
+.quiet-text { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
+
+.rail { display:flex; flex-direction:column; gap:14px; min-height:0; padding:10px; background:var(--panel); overflow:hidden auto }
+#title { display:flex; align-items:center; gap:9px; font-size:16px; font-weight:700; overflow-wrap:anywhere }
+#status { color:var(--soft); font-size:14px }
+body[data-thumbnails] :is(#title,#status) { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+.dot { flex:none; width:9px; height:9px; border:2px solid var(--soft); border-radius:50% }
+body[data-live] #title .dot, #desktops a[data-connected] .dot { background:var(--live); border-color:var(--live) }
+.tool { display:flex; align-items:center; gap:9px; flex:none; min-height:40px; padding:0 9px; border:0; border-radius:6px; background:none; color:inherit; text-align:left; text-decoration:none; white-space:nowrap }
+.tool:hover:enabled, a.tool:hover { background:var(--hover) }
+.tool[aria-expanded=true] { background:var(--raised) }
+#saved-hosts { min-height:44px; font-weight:600 }
+#desktops { flex:0 1 auto; display:flex; flex-direction:column; gap:12px; min-height:108px; margin:-4px; padding:4px; overflow:hidden auto; scrollbar-width:thin }
+#desktops a { flex:none; display:flex; flex-direction:column; gap:6px; color:inherit; text-decoration:none }
+#desktops canvas { display:block; width:100%; aspect-ratio:8/5; object-fit:cover; border-radius:3px; background:var(--well); box-shadow:0 0 0 1px #6a7076 }
+#desktops a:hover canvas { box-shadow:0 0 0 2px var(--soft) }
+#desktops a[aria-current] canvas { box-shadow:0 0 0 3px var(--ink) }
+body[data-input] #desktops a[aria-current] canvas { box-shadow:0 0 0 3px var(--amber) }
+#desktops a:not([data-connected]) canvas { opacity:.45 }
+#desktops .name { display:flex; align-items:center; gap:7px; font-size:14px; font-weight:500 }
+#desktops .name span:nth-child(2) { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#desktops a[aria-current] .name { font-weight:700 }
+#tools { flex:none; display:flex; flex-direction:column; gap:1px; margin-top:auto }
+#full { white-space:normal; line-height:1.15 }
+#sound .on, #sound[aria-pressed=true] .off { display:none }
+#sound[aria-pressed=true] .on { display:inline }
+#input { flex:none; display:flex; flex-direction:column; gap:8px }
+.switch { display:grid; gap:3px; padding:3px; border-radius:8px; background:var(--surround) }
+.switch button { display:flex; align-items:center; gap:9px; min-height:44px; padding:0 10px; border:0; border-radius:6px; background:none; color:var(--soft); font-weight:600 }
+.switch button:hover { color:var(--ink) }
+.switch button[aria-pressed=true] { background:var(--raised); color:#fff }
+.switch.row { grid-template-columns:1fr 1fr }
+.switch.row button { justify-content:center; min-height:38px }
+body[data-input] #control[aria-pressed=true] { background:var(--amber); color:#1a1300; font-weight:700 }
+#mode-hint, #view-only { padding:0 4px; font-size:14px; color:var(--soft) }
+#mode-hint { min-height:38px }
+#view-only b { display:block; color:var(--ink) }
+
+.panel { position:fixed; z-index:2; left:calc(var(--rail) + 8px); bottom:8px; width:336px; max-width:calc(100vw - var(--rail) - 16px); max-height:calc(100vh - 16px); display:flex; flex-direction:column; gap:20px; padding:18px; overflow:auto; border-radius:10px; background:var(--panel); box-shadow:0 20px 60px #0008 }
+#mouse-panel { bottom:214px; gap:4px; padding-block:12px }
+.panel h2, .panel legend, #resolution > label { padding:0; font-size:15px; font-weight:700 }
+.panel h2 { margin-bottom:8px }
+.panel small, #connection p, #resolution-message { font-size:14px; color:var(--soft) }
+.panel fieldset { min-width:0; margin:0; padding:0; border:0 }
+.panel legend { margin-bottom:4px }
+.panel fieldset label { display:flex; align-items:flex-start; gap:11px; margin:0 -8px; padding:8px; border-radius:6px; cursor:pointer }
+.panel fieldset label:hover { background:var(--hover) }
+.panel fieldset label span { display:flex; flex-direction:column; font-weight:600 }
+.panel fieldset small { font-weight:400 }
+.panel input[type=radio] { flex:none; width:18px; height:18px; margin:1px 0 0; accent-color:var(--ink) }
+.line { min-height:42px; padding:0 14px; border:1px solid var(--edge); border-radius:6px; background:none; font-weight:600 }
+.line:hover:enabled { background:var(--hover) }
+.solid { display:inline-flex; align-items:center; gap:9px; min-height:44px; padding:0 18px; border:0; border-radius:6px; background:var(--ink); color:#1d1f21; font-weight:700; text-decoration:none }
+.solid:hover:enabled, a.solid:hover { background:#fff }
+:is(.panel,dialog) :is(select,input:not([type=radio])) { width:100%; min-width:0; height:42px; padding:0 10px; border:1px solid var(--edge); border-radius:6px; background:var(--well) }
+#resolution { display:grid; gap:8px }
+#resolution .pick { display:flex; flex-wrap:wrap; gap:8px }
+#resolution select { flex:1 1 150px; width:0 }
+#resolution .size { display:grid; grid-template-columns:1fr 1fr; gap:8px }
+#resolution .size label { display:grid; gap:4px; font-size:14px; color:var(--soft) }
+#resolution-message:empty { display:none }
+#connection { display:flex; align-items:center; gap:12px; padding-top:16px; border-top:1px solid var(--line) }
+#connection p { flex:1; font-variant-numeric:tabular-nums }
+.toggle { display:flex; align-items:center; gap:14px; padding:10px 0; border:0; background:none; text-align:left }
+.toggle > span { flex:1; display:flex; flex-direction:column; font-weight:600 }
+.toggle small { font-weight:400 }
+.toggle::after { content:""; flex:none; width:42px; height:24px; border-radius:12px; background:radial-gradient(circle at 12px 12px,var(--ink) 9px,#0000 9.5px) #6a7076 }
+.toggle[aria-pressed=true]::after { background:radial-gradient(circle at 30px 12px,var(--panel) 9px,#0000 9.5px) var(--ink) }
+
 main { position:relative; display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr); min-width:0; min-height:0 }
-#stage { display:flex; overflow:auto; padding:12px; min-width:0; min-height:0 }
+#stage { display:flex; overflow:auto; padding:11px; min-width:0; min-height:0 }
 body[data-zoom=fit] #stage { overflow:hidden }
-body[data-zoom=actual] #stage { padding:0 }
-#picture { position:relative; flex:none; margin:auto; outline:2px solid transparent; outline-offset:2px; box-shadow:0 0 0 1px #2a323b, 0 24px 60px #0008 }
+body[data-zoom=actual] #stage { padding:3px }
+#picture { position:relative; flex:none; margin:auto; outline:3px solid transparent }
 #screen { display:block; max-width:none; max-height:none; user-select:none }
 #detail { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
 #screen[data-integer-scale] { image-rendering:pixelated }
 #screen[width="0"] { visibility:hidden }
-body[data-input] #picture { outline-color:#ffb224 }
+body[data-input] #picture { outline-color:var(--amber) }
 body[data-stale] #picture { filter:grayscale(1) brightness(.35) }
-html:fullscreen #stage { padding:0 }
-html:fullscreen #picture { outline-offset:-2px }
-#waiting { position:absolute; inset:0; margin:auto; width:min(420px,calc(100% - 2rem)); height:fit-content; padding:1.75rem; display:flex; flex-direction:column; align-items:center; gap:.75rem; text-align:center; background:#1a2027; border:1px solid #323c46; border-radius:12px; box-shadow:0 24px 60px #0009 }
-#waiting svg { width:32px; height:32px; color:#ffb224 }
-#waiting h2 { margin:0; font-size:1.25rem; font-weight:600 }
-#waiting p { margin:0; color:#b4bfca }
-#waiting-reconnect { margin-top:.25rem; background:#ffb224; border-color:#ffb224; color:#1a1300; font-weight:600 }
-#waiting-reconnect:hover, #waiting-reconnect:focus-visible { background:#ffc04d }
+#waiting { position:absolute; inset:0; margin:auto; width:min(440px,calc(100% - 32px)); height:fit-content; max-height:calc(100% - 16px); padding:28px; display:flex; flex-direction:column; align-items:flex-start; gap:12px; overflow:auto; border-radius:10px; background:var(--panel); box-shadow:0 20px 60px #0008 }
+#waiting h2 { font-size:22px; line-height:1.25; font-weight:700; overflow-wrap:anywhere }
+#waiting p { font-size:16px; line-height:1.5; color:#dde0e3; overflow-wrap:anywhere }
+#waiting-reconnect { margin-top:6px }
 #keyboard { position:fixed; top:0; left:0; opacity:0; width:1px; height:1px; padding:0; pointer-events:none; font-size:16px }
-#toast { position:fixed; left:1rem; bottom:1rem; max-width:calc(100vw - 2rem); display:flex; align-items:center; gap:.65rem; padding:.75rem 1rem; background:#3a1f14; border:1px solid #8a4428; border-radius:8px; color:#ffe1d2; font-weight:500; box-shadow:0 12px 32px #0008 }
-#toast svg { color:#ff9a6b }
+#toast { position:fixed; z-index:3; left:calc(var(--rail) + 16px); bottom:16px; max-width:min(560px,calc(100vw - var(--rail) - 32px)); display:flex; align-items:center; gap:10px; padding:12px 16px; border-radius:8px; background:#4a221a; color:#ffe4da; font-weight:500; box-shadow:0 12px 32px #0008 }
 #toast:has(#feedback:empty) { display:none }
-dialog { width:min(680px,calc(100vw - 2rem)); max-height:calc(100vh - 2rem); padding:0; color:inherit; background:#1a2027; border:1px solid #323c46; border-radius:12px; box-shadow:0 32px 80px #000a; overflow:hidden }
+
+dialog { width:min(680px,calc(100vw - 32px)); max-height:calc(100vh - 32px); padding:0; color:inherit; border:0; border-radius:10px; background:var(--panel); box-shadow:0 24px 80px #000a; overflow:hidden }
 dialog[open] { display:flex; flex-direction:column }
-dialog::backdrop { background:#06080ab0 }
-.dialog-head { display:flex; align-items:center; gap:.75rem; padding:.6rem .6rem .6rem 1.5rem; border-bottom:1px solid #2a323b }
-.dialog-head h2 { margin:0; font-size:1.15rem; font-weight:600 }
-#shot-time { margin-right:auto; font:12px ui-monospace,monospace; color:#9aa7b4 }
-.dialog-body { display:flex; flex-direction:column; gap:1.25rem; padding:1.5rem; overflow:auto }
-.shot-top { display:flex; flex-wrap:wrap; gap:1.25rem; align-items:flex-start }
-#shot-thumb { width:256px; max-width:100%; height:auto; border-radius:6px; box-shadow:0 0 0 1px #36414c }
-.shot-text { flex:1 1 260px; min-width:0; display:flex; flex-direction:column; gap:.6rem; align-items:flex-start }
-#shot-source { padding:.1rem .5rem; border-radius:4px; background:#232c35; color:#b4bfca; font-size:.86rem; font-weight:500 }
-#shot-summary { margin:0; font-size:1.07rem; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere }
-dialog details { border:1px solid #2a323b; border-radius:8px; background:#141a20 }
-dialog summary { padding:.75rem 1rem; font-weight:500; cursor:pointer }
-dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.6 ui-monospace,monospace; color:#c5ced6 }
-.dialog-foot { display:flex; flex-wrap:wrap; gap:.5rem; padding:1rem 1.5rem; border-top:1px solid #2a323b; background:#171d23 }
-#save-shot { background:#e8ecf0; border-color:#e8ecf0; color:#0b0d10; font-weight:600 }
+dialog::backdrop { background:#121315c2 }
+.dialog-head { display:flex; align-items:center; gap:12px; padding:20px 24px 0 }
+.dialog-head h2 { font-size:22px; line-height:1.25; font-weight:700 }
+#shot-time { margin-right:auto; color:var(--soft) }
+.dialog-body { display:flex; flex-direction:column; gap:18px; padding:18px 24px 24px; overflow:auto }
+.shot-top { display:flex; flex-wrap:wrap; gap:18px; align-items:flex-start }
+#shot-thumb { width:256px; max-width:100%; height:auto; border-radius:3px }
+.shot-text { flex:1 1 260px; min-width:0; display:flex; flex-direction:column; gap:8px; align-items:flex-start }
+#shot-source { color:var(--soft); font-size:14px }
+#shot-summary { font-size:16px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere }
+dialog details { border-radius:6px; background:var(--surround) }
+dialog summary { padding:12px 14px; font-weight:600; cursor:pointer }
+dialog pre { margin:0; padding:4px 14px 14px; max-height:12rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.6 ui-monospace,monospace; color:var(--soft) }
+.dialog-foot { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:0 24px 24px }
+.dialog-foot .line { min-height:44px }
 #done-shot { margin-left:auto }
-#resolution-dialog, #upload-dialog { width:min(510px,calc(100vw - 2rem)) }
-#resolution-dialog .dialog-body { gap:.9rem }
-#resolution-dialog label { display:grid; gap:.35rem; min-width:0 }
-#resolution-dialog input, #resolution-dialog select { width:100%; min-width:0; padding:.55rem; font:inherit; color:inherit; background:#141a20; border:1px solid #465364; border-radius:6px; color-scheme:dark }
-#resolution-dialog p { margin:0; color:#b4bfca }
-#resolution-dialog #resolution-message { color:#ffd27a }
-.resolution-dimensions { display:grid; grid-template-columns:1fr 1fr; gap:1rem }
-#resolution-apply { background:#ffb224; color:#1a1300; font-weight:600 }
-#upload-dialog label { display:grid; gap:.45rem }
-#upload-dialog input { min-width:0; width:100%; padding:.55rem; font:inherit; color:inherit; background:#141a20; border:1px solid #465364; border-radius:6px; color-scheme:dark }
-#upload-dialog p { margin:0; color:#b4bfca }
-#upload-dialog progress { width:100%; accent-color:#ffb224 }
-#upload-send { background:#ffb224; color:#1a1300; font-weight:600 }
-@media (max-width:900px) { #view-only span, #mode-hint, .rule { display:none } }
-@media (max-width:540px) { header { gap:.4rem; padding:.4rem } #metrics span:last-child { display:none } }
+#upload-dialog { width:min(510px,calc(100vw - 32px)) }
+#upload-dialog .dialog-foot { justify-content:flex-end }
+#upload-dialog label { display:grid; gap:6px; font-weight:600 }
+#upload-dialog input { font-weight:400 }
+#upload-file { height:auto !important; padding:8px !important }
+#upload-dialog p { color:var(--soft) }
+#upload-dialog progress { width:100%; accent-color:var(--ink) }
+
+/* A short window, such as a phone on its side, keeps the switch in reach. */
+@media (max-height:640px) and (min-width:701px) {
+  .rail { gap:8px }
+  #desktops { min-height:0 }
+  #tools { display:grid; grid-template-columns:repeat(3,1fr) }
+  #tools .tool { justify-content:center; padding:0 }
+  #tools .tool > span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  #mode-hint { display:none }
+  #mouse-panel { bottom:8px }
+}
+/* On a phone the picture is on top and the controls sit under it. */
+@media (max-width:700px) {
+  html, body { height:auto }
+  body { min-height:100dvh; align-content:start; grid-template:60px auto auto auto auto / minmax(0,1fr) auto; grid-template-areas:"title link" "picture picture" "input input" "tools tools" "desktops desktops" }
+  .rail { display:contents }
+  #title, body[data-thumbnails] #title { position:static; width:auto; height:auto; clip-path:none; grid-area:title; padding-left:16px; font-size:20px }
+  #status { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  #saved-hosts { grid-area:link; align-self:center; margin-right:8px }
+  main { grid-area:picture; height:min(calc(100vw / var(--shape,1.6) + 6px),60dvh) }
+  #stage, body[data-zoom=actual] #stage { padding:3px 0 }
+  #waiting { padding:16px; gap:8px }
+  #waiting h2 { font-size:18px }
+  #waiting p { font-size:14px; line-height:1.4 }
+  #input { grid-area:input; padding:16px 16px 0 }
+  #mode { grid-template-columns:1fr 1fr; padding:4px; background:var(--panel) }
+  #mode button { justify-content:center; min-height:54px; font-size:17px; font-weight:700 }
+  #mode-hint { min-height:0; text-align:center }
+  #tools { grid-area:tools; display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:0; padding:24px 16px 0 }
+  #tools .tool { min-height:50px; padding:0 14px; background:var(--panel); font-weight:600 }
+  #desktops { grid-area:desktops; display:grid; grid-template-columns:1fr 1fr; gap:14px; margin:0; padding:24px 16px 20px; overflow:visible }
+  .panel, #mouse-panel { left:8px; right:8px; bottom:8px; width:auto; max-width:none }
+  #toast { left:16px; max-width:calc(100vw - 32px) }
+}
 </style>
-<header>
-<div id="session">
-  <h1><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span id="desktop-title">Remote desktop</span></h1>
+<nav class="rail" aria-label="Desktops and tools">
+  <h1 id="title"><span class="dot" aria-hidden="true"></span><span id="desktop-title">Remote desktop</span></h1>
   <span id="status" role="status">Connecting…</span>
-  <div id="metrics">
-    <span id="fps" title="Frames sent in the last second. An idle desktop refreshes once per second.">— fps</span>
-    <span>last frame <time id="last-sent">—</time></span>
+  <a id="saved-hosts" class="tool" href="/hosts"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h8v6H3zM13 4h8v6h-8zM3 14h8v6H3zM13 14h8v6h-8z"/></svg>Desktops</a>
+  <div id="desktops" role="group" aria-label="Open desktops" hidden></div>
+  <div id="tools">
+    <button type="button" id="display" class="tool" aria-expanded="false" aria-controls="display-panel"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg><span>Display</span></button>
+    <section id="display-panel" class="panel" aria-label="Display" hidden>
+      <div>
+        <h2 id="zoom-title">Size on this screen</h2>
+        <div class="switch row" role="group" aria-labelledby="zoom-title">
+          <button type="button" id="zoom-fit" title="Scale the desktop to fill the window">Fit window</button>
+          <button type="button" id="zoom-actual" title="Show the remote desktop at its full logical size">Actual size</button>
+        </div>
+      </div>
+      <fieldset id="video-mode" hidden>
+        <legend>Video</legend>
+        <label id="video-lossless"><input type="radio" name="video" value="lossless"><span>Lossless<small>Every pixel exactly as it is</small></span></label>
+        <label><input type="radio" name="video" value="diff"><span>Changes only<small>Uses the least bandwidth</small></span></label>
+        <label><input type="radio" name="video" value="full"><span>Every frame<small>More bandwidth, less work for the host</small></span></label>
+        <small id="video-jpeg" hidden>Compressed video isn’t available here, so you’re seeing JPEG pictures.</small>
+      </fieldset>
+      <form id="resolution" hidden>
+        <label for="resolution-preset">Desktop resolution</label>
+        <div class="pick">
+          <select id="resolution-preset">
+            <option id="resolution-now" value="" hidden></option>
+            <option value="window">Match this window</option>
+            <option value="1280x720">1280 × 720</option>
+            <option value="1536x960">1536 × 960</option>
+            <option value="1920x1080">1920 × 1080</option>
+            <option value="1920x1200">1920 × 1200</option>
+            <option value="2560x1440">2560 × 1440</option>
+            <option value="3840x2160">3840 × 2160</option>
+            <option value="custom">Custom…</option>
+          </select>
+          <button type="submit" id="resolution-apply" class="line">Apply</button>
+        </div>
+        <div class="size" hidden>
+          <label>Width<input id="resolution-width" type="number" min="200" max="8192" step="2" required disabled></label>
+          <label>Height<input id="resolution-height" type="number" min="200" max="8192" required disabled></label>
+        </div>
+        <p id="resolution-message" role="status"></p>
+      </form>
+      <div id="connection">
+        <p><span id="connection-type">Connecting</span>, <span id="fps" title="Frames sent in the last second. An idle desktop refreshes once per second.">— fps</span><br>Last frame <time id="last-sent">—</time></p>
+        <button type="button" id="reconnect" class="line" hidden title="Restart the desktop connection. Programs on the desktop keep running."><span>Reconnect</span></button>
+      </div>
+    </section>
+    <button type="button" id="mouse" class="tool" aria-expanded="false" aria-controls="mouse-panel" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v4"/></svg><span>Mouse</span></button>
+    <section id="mouse-panel" class="panel" aria-label="Mouse" hidden>
+      <button type="button" id="follow" class="toggle"><span>Follow my pointer<small>Moves without a click</small></span></button>
+      <button type="button" id="glide" class="toggle"><span>Glide to clicks<small>Moves like a hand, not a jump</small></span></button>
+    </section>
+    <button type="button" id="sound" class="tool" aria-pressed="false" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5l4.500 4v-13l-4.500 4z"/><path class="on" d="M15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/><path class="off" d="M16 9.500l5 5M21 9.500l-5 5"/></svg><span>Sound off</span></button>
+    <button type="button" id="shot" class="tool"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h3l1.500-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.500"/></svg><span>Screenshot</span></button>
+    <button type="button" id="upload" class="tool" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V5M7 10l5-5 5 5M5 20h14"/></svg><span>Send file</span></button>
+    <button type="button" id="full" class="tool"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg><span>Full screen</span></button>
   </div>
-</div>
-<nav id="desktops" aria-label="Open desktops" hidden></nav>
-<div id="tools">
-  <a id="saved-hosts" href="/hosts">Saved hosts</a>
-  <div class="segments" role="group" aria-label="Zoom">
-    <button type="button" id="zoom-fit" title="Scale the desktop to fill the window">Fit</button>
-    <button type="button" id="zoom-actual" title="Show the remote desktop at its full logical size">1:1</button>
+  <div id="input">
+    <div id="mode" class="switch" role="group" aria-label="Keyboard and mouse" hidden>
+      <button type="button" id="view"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.600-7 10-7 10 7 10 7-3.600 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Watch</button>
+      <button type="button" id="control"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3l14 7-6 2-2 6z"/></svg>Control</button>
+    </div>
+    <p id="mode-hint"></p>
+    <p id="view-only"><b>View only</b>Open your control link to use the keyboard and mouse.</p>
   </div>
-  <button type="button" id="video-mode" hidden title="Changes only sends a frame when the desktop changes and a few a second otherwise: the least bandwidth. Every frame sends all frames with a full image each second: more bandwidth, slightly less host CPU."></button>
-  <button type="button" id="shot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>Screenshot</button>
-  <button type="button" id="reconnect" hidden title="Restart the desktop connection. Programs on the desktop keep running."><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-13.7 5.7M4 12a8 8 0 0 1 13.7-5.7"/><path d="M18 3v4h-4M6 21v-4h4"/></svg><span>Reconnect</span></button>
-  <button type="button" id="resolution" hidden>Resolution</button>
-  <button type="button" id="upload" hidden>Upload file</button>
-  <button type="button" id="sound" aria-pressed="false" hidden>Sound off</button>
-  <button type="button" id="full" class="icon" aria-label="Full screen" title="Full screen"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></svg></button>
-  <span class="rule" aria-hidden="true"></span>
-  <span id="mode-hint"></span>
-  <div id="view-only"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><b>View only</b><span>Open your control link to use the keyboard and mouse</span></div>
-  <div id="mouse" class="segments" role="group" aria-label="Mouse" hidden>
-    <button type="button" id="follow" title="While on, the desktop's pointer follows yours as it moves over the picture, without a click"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v4"/></svg>Capture mouse</button>
-    <button type="button" id="glide" title="While on, the desktop's pointer glides to a new place like a hand moving a mouse, instead of jumping there"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 18c7 0 6-12 13-12h5M18 3l3 3-3 3"/></svg>Smooth mouse</button>
-  </div>
-  <div id="mode" class="segments" role="group" aria-label="Input mode" hidden>
-    <button type="button" id="view"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>View</button>
-    <button type="button" id="control"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3l14 7-6 2-2 6z"/></svg>Control</button>
-  </div>
-</div>
-</header>
+</nav>
 <main>
   <div id="stage">
     <div id="picture">
@@ -150,10 +243,9 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
     </div>
   </div>
   <div id="waiting" hidden>
-    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-13.7 5.7M4 12a8 8 0 0 1 13.7-5.7"/><path d="M18 3v4h-4M6 21v-4h4"/></svg>
     <h2 id="waiting-title"></h2>
     <p id="waiting-text"></p>
-    <button type="button" id="waiting-reconnect" hidden>Reconnect</button>
+    <button type="button" id="waiting-reconnect" class="solid" hidden>Reconnect now</button>
   </div>
 </main>
 <textarea id="keyboard" aria-label="Type on the remote desktop" tabindex="-1" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
@@ -162,53 +254,24 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
   <div class="dialog-head">
     <h2 id="capture-title">Screenshot</h2>
     <time id="shot-time"></time>
-    <button type="button" id="close-shot" class="icon quiet" aria-label="Close"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <button type="button" id="close-shot" class="tool" aria-label="Close"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <div class="dialog-body">
     <div class="shot-top">
       <canvas id="shot-thumb" role="img" aria-label="Captured screenshot" hidden></canvas>
-      <div class="shot-text"><span id="shot-source" hidden></span><p id="shot-summary" role="status"></p></div>
+      <div class="shot-text"><p id="shot-summary" role="status"></p><span id="shot-source" hidden></span></div>
     </div>
     <details id="shot-words" hidden><summary>Recognized text</summary><pre id="shot-transcript"></pre></details>
     <details id="shot-details" hidden><summary>Mirage JSON</summary><pre id="shot-json"></pre></details>
   </div>
   <div class="dialog-foot">
-    <a id="save-shot" download="wincontrol.jpg" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>Save JPG</a>
-    <button type="button" id="copy-shot" hidden>Copy text</button>
-    <button type="button" id="done-shot" class="quiet">Close</button>
+    <a id="save-shot" class="solid" download="wincontrol.jpg" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>Save JPG</a>
+    <button type="button" id="copy-shot" class="line" hidden>Copy text</button>
+    <button type="button" id="done-shot" class="line">Close</button>
   </div>
 </dialog>
-<dialog id="resolution-dialog" aria-labelledby="resolution-title">
-  <div class="dialog-head"><h2 id="resolution-title">Desktop resolution</h2></div>
-  <form id="resolution-form">
-    <div class="dialog-body">
-      <p id="resolution-current"></p>
-      <label>Preset
-        <select id="resolution-preset">
-          <option value="custom">Custom</option>
-          <option value="window">Match this window</option>
-          <option value="1280x720">1280 × 720</option>
-          <option value="1536x960">1536 × 960</option>
-          <option value="1920x1080">1920 × 1080</option>
-          <option value="1920x1200">1920 × 1200</option>
-          <option value="2560x1440">2560 × 1440</option>
-          <option value="3840x2160">3840 × 2160</option>
-        </select>
-      </label>
-      <div class="resolution-dimensions">
-        <label>Width<input id="resolution-width" type="number" min="200" max="8192" step="2" required></label>
-        <label>Height<input id="resolution-height" type="number" min="200" max="8192" required></label>
-      </div>
-      <p id="resolution-message" role="status"></p>
-    </div>
-    <div class="dialog-foot">
-      <button id="resolution-cancel" type="button">Close</button>
-      <button id="resolution-apply" type="submit">Apply</button>
-    </div>
-  </form>
-</dialog>
 <dialog id="upload-dialog" aria-labelledby="upload-title">
-  <div class="dialog-head"><h2 id="upload-title">Upload file</h2></div>
+  <div class="dialog-head"><h2 id="upload-title">Send a file</h2></div>
   <form id="upload-form">
     <div class="dialog-body">
       <label>File<input id="upload-file" type="file" required></label>
@@ -219,8 +282,8 @@ dialog pre { margin:0; padding:.25rem 1rem 1rem; max-height:12rem; overflow:auto
       </label>
     </div>
     <div class="dialog-foot">
-      <button id="upload-close" type="button">Close</button>
-      <button id="upload-send" type="submit">Upload</button>
+      <button id="upload-close" class="line" type="button">Close</button>
+      <button id="upload-send" class="solid" type="submit">Send</button>
     </div>
   </form>
 </dialog>
@@ -234,54 +297,110 @@ let sessionClosed = false
 let sessionName = ''
 let sessionLayout = ''
 const desktops = document.querySelector('#desktops')
-if (sessionID) document.querySelector('#saved-hosts').href = '/hosts?' + new URLSearchParams({from:sessionID})
 function desktopFetch(path, options = {}) {
   const headers = new Headers(options.headers)
   if (sessionID && token) headers.set('X-WinControl-Control', token)
   return fetch(scope + path, {...options, headers})
 }
+// The rail shows a small live picture of every open desktop. This tab's own
+// picture is copied from the screen. The others come from the server.
+const cards = new Map()
+const cardWidth = 240
+function desktopCard(id) {
+  let card = cards.get(id)
+  if (card) return card
+  const link = document.createElement('a')
+  link.href = '/s/' + encodeURIComponent(id) + '/'
+  const picture = document.createElement('canvas')
+  picture.width = cardWidth
+  picture.height = cardWidth / 1.6
+  picture.setAttribute('aria-hidden', 'true')
+  const line = document.createElement('span')
+  line.className = 'name'
+  const dot = document.createElement('span')
+  dot.className = 'dot'
+  const name = document.createElement('span')
+  const state = document.createElement('span')
+  state.className = 'quiet-text'
+  line.append(dot, name, state)
+  link.append(picture, line)
+  card = {id, link, picture, name, state, connected:false}
+  cards.set(id, card)
+  return card
+}
+let ownCard = null
+function showDesktops(shown) {
+  desktops.hidden = !shown
+  document.body.toggleAttribute('data-thumbnails', shown)
+}
 async function updateSessions() {
-  if (!token) {
-    desktops.hidden = true
-    return
-  }
+  if (!token) return showDesktops(false)
   try {
     const response = await fetch('/api/sessions', {headers:{'X-WinControl-Control':token}})
-    if (!response.ok) {
-      desktops.hidden = true
-      return
-    }
+    if (!response.ok) return showDesktops(false)
     const sessions = await response.json()
     const label = item => sessions.some(s => s !== item && s.name === item.name)
       ? item.name + ' · ' + item.id.slice(0, 8) : item.name
     const selected = !sessionClosed && sessions.find(s => sessionID ? s.id === sessionID : s.default)
     sessionName = selected ? label(selected) : ''
-    if (sessionName) document.title = sessionName + ' · WinControl'
+    if (sessionName) {
+      document.title = sessionName + ' · WinControl'
+      document.querySelector('#desktop-title').textContent = sessionName
+    }
     const layout = JSON.stringify(sessions.map(s => [s.id, s.name, s.connected, s.waiting, s === selected]))
-    desktops.hidden = sessions.length === 0 || (sessions.length === 1 && Boolean(selected))
+    showDesktops(sessions.length > 0)
     if (layout === sessionLayout) return
     sessionLayout = layout
     const focused = desktops.contains(document.activeElement) ? document.activeElement : null
+    for (const id of cards.keys()) if (!sessions.some(s => s.id === id)) cards.delete(id)
+    ownCard = null
     const links = sessions.map(s => {
-      const link = document.createElement('a')
-      link.href = '/s/' + encodeURIComponent(s.id) + '/'
-      const name = document.createElement('span')
-      name.textContent = label(s)
-      link.title = label(s)
-      const state = document.createElement('small')
-      state.textContent = s.connected ? 'Live' : s.waiting ? 'Paused' : 'Connecting'
-      link.toggleAttribute('data-connected', s.connected)
-      if (s === selected) link.setAttribute('aria-current', 'page')
-      link.append(name, state)
-      return link
+      const card = desktopCard(s.id)
+      card.name.textContent = card.link.title = label(s)
+      card.state.textContent = s.connected ? ', connected' : s.waiting ? ', paused' : ', connecting'
+      card.connected = s.connected
+      card.link.toggleAttribute('data-connected', s.connected)
+      if (s === selected) {
+        ownCard = card
+        card.link.setAttribute('aria-current', 'page')
+      } else card.link.removeAttribute('aria-current')
+      return card.link
     })
     desktops.replaceChildren(...links)
-    if (focused) (links.find(link => link.href === focused.href) || document.querySelector('#saved-hosts')).focus()
-    else if (selected && !desktops.hidden) {
-      const current = desktops.querySelector('[aria-current]')
-      desktops.scrollLeft = current.offsetLeft - desktops.offsetLeft - 4
-    }
+    if (focused) (focused.isConnected ? focused : document.querySelector('#saved-hosts')).focus()
+    else ownCard?.link.scrollIntoView({block:'nearest'})
+    drawOwnCard()
+    void updateCards()
   } catch { /* A subsequent refresh will show the live list. */ }
+}
+function drawCard(card, source, width, height) {
+  if (!width || !height) return
+  card.picture.width = cardWidth
+  card.picture.height = Math.max(1, Math.round(cardWidth * height / width))
+  const ctx = card.picture.getContext('2d', {alpha:false})
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(source, 0, 0, card.picture.width, card.picture.height)
+  card.drawn = true
+}
+function drawOwnCard() {
+  if (ownCard && !stale && !document.hidden) drawCard(ownCard, screen, screen.naturalWidth ?? screen.width, screen.naturalHeight ?? screen.height)
+}
+let updatingCards = false
+async function updateCards() {
+  if (updatingCards || document.hidden || !token) return
+  updatingCards = true
+  try {
+    for (const card of [...cards.values()]) {
+      if (card === ownCard || !card.connected) continue
+      try {
+        const response = await fetch('/s/' + card.id + '/api/screenshot?format=jpeg&width=' + cardWidth, {headers:{'X-WinControl-Control':token}})
+        if (!response.ok) continue
+        const bitmap = await createImageBitmap(await response.blob())
+        drawCard(card, bitmap, bitmap.width, bitmap.height)
+        bitmap.close()
+      } catch { /* The last picture stays until the next round. */ }
+    }
+  } finally { updatingCards = false }
 }
 let screen = document.querySelector('#screen')
 const status = document.querySelector('#status')
@@ -458,16 +577,14 @@ let videoChoice = savedVideoChoice()
 let restartVideo = () => {}
 function showVideoMode(mode) {
   videoMode.dataset.mode = mode
-  const labels = {lossless:'Lossless', diff:'Changes only', full:'Every frame', jpeg:'JPEG'}
-  videoMode.textContent = 'Video: ' + labels[mode]
   videoMode.hidden = !mode
-  videoMode.title = vncVideo ? 'Switch between lossless desktop pixels and compressed video.' : 'Switch between changed frames and every frame.'
+  document.querySelector('#video-lossless').hidden = !vncVideo
+  document.querySelector('#video-jpeg').hidden = mode !== 'jpeg'
+  for (const option of videoMode.querySelectorAll('input')) option.checked = option.value === mode
   layout()
 }
-videoMode.onclick = () => {
-  const mode = videoMode.dataset.mode
-  if (vncVideo) videoChoice = ({lossless:'diff', diff:'full', full:'lossless', jpeg:'lossless'})[mode]
-  else videoChoice = mode === 'full' ? 'diff' : 'full'
+videoMode.onchange = event => {
+  videoChoice = event.target.value
   try { localStorage.setItem(vncVideo ? 'vnc-video' : 'video', videoChoice) } catch {}
   showVideoMode(videoChoice)
   restartVideo()
@@ -641,10 +758,9 @@ full.onclick = async () => {
   else await document.documentElement.requestFullscreen()
 }
 document.addEventListener('fullscreenchange', () => {
-  full.title = document.fullscreenElement ? 'Exit full screen' : 'Full screen'
-  full.setAttribute('aria-label', full.title)
+  full.querySelector('span').textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'
 })
-// Fit scales the desktop to the space under the toolbar, larger or smaller,
+// Fit scales the desktop to the space beside the rail, larger or smaller,
 // keeping its shape. In 1:1 the canvas or image has its intrinsic CSS size.
 const stage = document.querySelector('#stage')
 const zoomFit = document.querySelector('#zoom-fit')
@@ -655,6 +771,8 @@ function layout() {
   const width = screen.naturalWidth ?? screen.width, height = screen.naturalHeight ?? screen.height
   const density = window.devicePixelRatio || 1
   let scale = density
+  // On a phone the picture's box takes the desktop's shape.
+  if (width && height) document.body.style.setProperty('--shape', width / height)
   if (zoom === 'fit' && width && height) {
     const box = getComputedStyle(stage)
     const roomX = stage.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight)
@@ -699,7 +817,7 @@ screen.addEventListener('load', layout)
 let quiet = 0
 function showStream(live, text) {
   status.textContent = text
-  status.dataset.state = live ? 'live' : 'waiting'
+  document.body.toggleAttribute('data-live', live)
   quiet = live ? 0 : quiet + 1
   setStale(quiet >= 2)
 }
@@ -718,11 +836,11 @@ async function updateStatus() {
       uploadButton.hidden = soundButton.hidden = shot.hidden = true
       fps.textContent = '— fps'
       status.textContent = response.status === 410 ? 'Session closed' : 'Control link required'
-      status.dataset.state = 'waiting'
+      document.body.removeAttribute('data-live')
       setStale(true)
       document.querySelector('#waiting-text').textContent = response.status === 410 ?
-        'Choose another open desktop or connect again from Saved hosts.' :
-        'Open your private control link, then select the desktop from Saved hosts.'
+        'Choose another open desktop or connect again from Desktops.' :
+        'Open your private control link, then select the desktop from Desktops.'
       void updateSessions()
       return
     }
@@ -739,7 +857,8 @@ async function updateStatus() {
     rdpWaiting = Boolean(state.waiting)
     sessionTaken = Boolean(state.sessionTaken)
     const protocol = state.protocol === 'vnc' ? 'VNC' : 'RDP'
-    document.querySelector('#desktop-title').textContent = sessionName ? sessionName + ' · ' + protocol : protocol + ' desktop'
+    document.querySelector('#desktop-title').textContent = sessionName || protocol + ' desktop'
+    document.querySelector('#connection-type').textContent = protocol === 'VNC' ? 'VNC over SSH' : 'RDP'
     if (vncVideo !== (state.protocol === 'vnc')) {
       vncVideo = state.protocol === 'vnc'
       videoChoice = savedVideoChoice()
@@ -747,6 +866,8 @@ async function updateStatus() {
     }
     directRDP = Boolean(state.direct)
     rdpConnected = Boolean(state.connected)
+    // The list of open desktops refreshes less often than this check.
+    if (directRDP && ownCard && ownCard.connected !== rdpConnected) void updateSessions()
     rdpWidth = state.width || 0
     rdpHeight = state.height || 0
     showReconnect()
@@ -856,6 +977,49 @@ shot.onclick = async () => {
   finally { shot.disabled = false }
 }
 const keyboard = document.querySelector('#keyboard')
+// The Display and Mouse panels open beside the rail, one at a time.
+const displayButton = document.querySelector('#display')
+const mouseButton = document.querySelector('#mouse')
+const panelOf = button => document.getElementById(button.getAttribute('aria-controls'))
+const openPanel = () => [displayButton, mouseButton].find(button => !panelOf(button).hidden)
+function closePanel(button) {
+  if (!button) return
+  panelOf(button).hidden = true
+  button.setAttribute('aria-expanded', 'false')
+}
+for (const button of [displayButton, mouseButton]) button.onclick = () => {
+  const open = openPanel()
+  closePanel(open)
+  if (open === button) return
+  if (button === displayButton) resetResolutionChoice()
+  panelOf(button).hidden = false
+  button.setAttribute('aria-expanded', 'true')
+}
+document.addEventListener('keydown', event => {
+  const open = openPanel()
+  if (event.key !== 'Escape' || !open || document.activeElement === keyboard) return
+  event.preventDefault()
+  closePanel(open)
+  open.focus()
+})
+// A press outside an open panel closes it. When that press lands on the
+// picture it goes no further, so closing a panel never clicks the desktop.
+let dismissing = null
+document.addEventListener('pointerdown', event => {
+  dismissing = null
+  const open = openPanel()
+  if (!open || open.contains(event.target) || panelOf(open).contains(event.target)) return
+  closePanel(open)
+  if (event.target !== screen) return
+  dismissing = event.pointerId
+  event.preventDefault()
+  event.stopPropagation()
+}, true)
+document.addEventListener('pointerup', event => {
+  if (dismissing !== event.pointerId) return
+  dismissing = null
+  event.stopPropagation()
+}, true)
 const feedback = document.querySelector('#feedback')
 const control = document.querySelector('#control')
 let token = localStorage.getItem('control') || sessionStorage.getItem('control') || ''
@@ -876,6 +1040,7 @@ let round = 0
 let stale = false
 const view = document.querySelector('#view')
 const hint = document.querySelector('#mode-hint')
+const touch = matchMedia('(pointer:coarse)')
 const sharp = new Intl.DateTimeFormat(undefined, {timeStyle:'medium'})
 // Two mouse options, each kept for this browser. Capture sends this pointer's
 // position as it moves over the desktop. Smooth asks the desktop to glide its
@@ -898,12 +1063,13 @@ function showMode() {
   const sending = enabled && !stale
   document.querySelector('#mode').hidden = !token || sessionClosed
   document.querySelector('#view-only').hidden = Boolean(token)
-  document.querySelector('#mouse').hidden = !token || sessionClosed
+  mouseButton.hidden = !token || sessionClosed
+  if (mouseButton.hidden) closePanel(mouseButton)
   follow.setAttribute('aria-pressed', String(following))
   glide.setAttribute('aria-pressed', String(gliding))
   control.setAttribute('aria-pressed', String(enabled))
   view.setAttribute('aria-pressed', String(!enabled))
-  hint.textContent = !token || sessionClosed ? '' : !enabled ? 'Input released' : stale ? 'Input paused' : 'Click the desktop to type'
+  hint.textContent = !token || sessionClosed ? '' : !enabled ? 'Nothing you type is sent' : stale ? 'Paused until the picture returns' : (touch.matches ? 'Tap' : 'Click') + ' the desktop to type'
   document.body.toggleAttribute('data-input', sending)
   screen.title = sending ? 'Click the desktop to type' : ''
 }
@@ -922,12 +1088,15 @@ function setStale(value) {
   }
   document.querySelector('#waiting').hidden = !stale
   if (!stale) return
-  document.querySelector('#waiting-title').textContent = status.textContent
   const shown = (screen.naturalWidth ?? screen.width) > 0 && lastSent.dateTime
+  const name = sessionName || 'the desktop'
+  document.querySelector('#waiting-title').textContent = sessionClosed ? status.textContent
+    : status.textContent === 'Disconnected' ? 'Lost the connection to WinControl'
+    : shown && directRDP && !rdpConnected ? 'Lost the connection to ' + name : 'Waiting for ' + name
   // Why wincontrol's own RDP connection is down, as a sentence.
   const problem = rdpProblem ? rdpProblem[0].toUpperCase() + rdpProblem.slice(1) + (/[.!?…]$/.test(rdpProblem) ? ' ' : '. ') : ''
-  const next = sessionTaken ? 'Take over to reclaim the Windows session.' : rdpWaiting ? 'Reconnect to try again.' : 'The viewer keeps retrying and picks up again on its own.'
-  document.querySelector('#waiting-text').textContent = (shown ? 'This is the last frame, from ' + sharp.format(new Date(lastSent.dateTime)) + '. ' : '') + problem + next
+  const next = sessionTaken ? 'Take over to reclaim the Windows session.' : rdpWaiting ? 'Reconnect to try again.' : 'WinControl keeps retrying, and the picture ' + (shown ? 'returns' : 'appears') + ' on its own.'
+  document.querySelector('#waiting-text').textContent = (shown ? 'This is the last frame, from ' + sharp.format(new Date(lastSent.dateTime)) + '. ' : '') + problem + next + (enabled ? ' Nothing you type is sent until then.' : '')
 }
 function enable(value) {
   enabled = value
@@ -1204,7 +1373,7 @@ function showReconnect() {
   }
   const takeover = sessionTaken ? 'Take over session' : ''
   reconnectButtons[0].querySelector('span').textContent = reconnecting ? 'Connecting…' : takeover || 'Reconnect'
-  reconnectButtons[1].textContent = reconnecting ? 'Connecting…' : takeover || 'Reconnect'
+  reconnectButtons[1].textContent = reconnecting ? 'Connecting…' : takeover || 'Reconnect now'
 }
 function confirmReconnect() {
   if (sessionTaken) return confirm('Take over the Windows session? This can disconnect the other RDP client.')
@@ -1241,64 +1410,79 @@ async function reconnectRDP() {
 }
 for (const button of reconnectButtons) button.onclick = () => reconnectRDP()
 
-const resolutionButton = document.querySelector('#resolution')
-const resolutionDialog = document.querySelector('#resolution-dialog')
+const resolutionForm = document.querySelector('#resolution')
 const resolutionPreset = document.querySelector('#resolution-preset')
+const resolutionNow = document.querySelector('#resolution-now')
 const resolutionWidth = document.querySelector('#resolution-width')
 const resolutionHeight = document.querySelector('#resolution-height')
 const resolutionMessage = document.querySelector('#resolution-message')
 const resolutionApply = document.querySelector('#resolution-apply')
 let resizeNeedsReconnect = false
+// The list follows the desktop's own size until the person picks another.
+let resolutionPicked = false
 function showResolution() {
-  resolutionButton.hidden = !token || !directRDP || !canReconnect
-  resolutionButton.disabled = reconnecting
-  document.querySelector('#resolution-current').textContent = rdpWidth && rdpHeight
-    ? 'Current desktop: ' + rdpWidth + ' × ' + rdpHeight
-    : 'The selected size will be used when connecting to the desktop.'
+  resolutionForm.hidden = !token || !directRDP || !canReconnect
+  if (!resolutionPicked) {
+    const size = (rdpWidth || 1536) + 'x' + (rdpHeight || 960)
+    const listed = [...resolutionPreset.options].some(option => option !== resolutionNow && option.value === size)
+    if (resolutionPreset.value !== size || resolutionNow.hidden !== listed) {
+      resolutionNow.hidden = listed
+      resolutionNow.value = listed ? '' : size
+      resolutionNow.textContent = listed ? '' : size.replace('x', ' × ')
+      resolutionPreset.value = size
+    }
+  }
+  const custom = resolutionPreset.value === 'custom'
+  resolutionForm.querySelector('.size').hidden = !custom
+  resolutionWidth.disabled = resolutionHeight.disabled = !custom
   resolutionApply.disabled = reconnecting
   if (reconnecting) resolutionApply.textContent = 'Applying…'
   else if (sessionTaken) resolutionApply.textContent = 'Apply and take over'
   else resolutionApply.textContent = resizeNeedsReconnect || !rdpConnected ? 'Apply and reconnect' : 'Apply'
 }
-resolutionButton.onclick = () => {
-  resolutionPreset.value = 'custom'
-  resolutionWidth.value = rdpWidth - rdpWidth % 2 || 1536
-  resolutionHeight.value = rdpHeight || 960
-  resetResolutionChoice()
-  resolutionDialog.showModal()
-}
-resolutionPreset.onchange = () => {
+function chosenResolution() {
   const preset = resolutionPreset.value
+  if (preset === 'custom') return {width:resolutionWidth.valueAsNumber, height:resolutionHeight.valueAsNumber}
   if (preset === 'window') {
     const box = getComputedStyle(stage)
     const even = value => Math.min(8192, Math.max(200, Math.floor(value / 2) * 2))
-    resolutionWidth.value = even(stage.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight))
-    resolutionHeight.value = even(stage.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom))
-  } else if (preset !== 'custom') {
-    const [width, height] = preset.split('x')
-    resolutionWidth.value = width
-    resolutionHeight.value = height
+    return {
+      width:even(stage.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight)),
+      height:even(stage.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom))
+    }
   }
-  resetResolutionChoice()
+  const [width, height] = preset.split('x').map(Number)
+  return {width:width - width % 2, height}
+}
+resolutionPreset.onchange = () => {
+  resolutionPicked = true
+  if (resolutionPreset.value === 'custom') {
+    resolutionWidth.value = rdpWidth - rdpWidth % 2 || 1536
+    resolutionHeight.value = rdpHeight || 960
+  }
+  resizeNeedsReconnect = false
+  resolutionMessage.textContent = ''
+  showResolution()
+  if (resolutionPreset.value === 'custom') resolutionWidth.focus()
 }
 function resetResolutionChoice() {
-  resizeNeedsReconnect = false
+  resolutionPicked = resizeNeedsReconnect = false
   resolutionMessage.textContent = ''
   showResolution()
 }
 for (const field of [resolutionWidth, resolutionHeight]) field.oninput = () => {
-  resolutionPreset.value = 'custom'
-  resetResolutionChoice()
+  resizeNeedsReconnect = false
+  resolutionMessage.textContent = ''
+  showResolution()
 }
-document.querySelector('#resolution-cancel').onclick = () => resolutionDialog.close()
-document.querySelector('#resolution-form').onsubmit = async event => {
+resolutionForm.onsubmit = async event => {
   event.preventDefault()
   if (reconnecting) return
   const reconnect = resizeNeedsReconnect || !rdpConnected
   if (reconnect && !confirmReconnect()) return
   const params = new URLSearchParams()
   if (reconnect) params.set('reconnect', '1')
-  const size = {width:resolutionWidth.valueAsNumber, height:resolutionHeight.valueAsNumber}
+  const size = chosenResolution()
   reconnecting = true
   showReconnect()
   showResolution()
@@ -1306,7 +1490,14 @@ document.querySelector('#resolution-form').onsubmit = async event => {
   try {
     const response = await rdpRequest('/rdp/resolution', params, JSON.stringify(size))
     if (response.ok) {
-      resolutionDialog.close()
+      // By then the status check, once a second, has the size now in use.
+      resizeNeedsReconnect = false
+      const applied = JSON.stringify(size)
+      setTimeout(() => {
+        if (JSON.stringify(chosenResolution()) !== applied) return
+        resolutionPicked = false
+        showResolution()
+      }, 2500)
       return
     }
     resizeNeedsReconnect = response.headers.get('X-WinControl-Resize') === 'reconnect' || resizeNeedsReconnect
@@ -1369,7 +1560,7 @@ uploadPath.onfocus = () => uploadPath.select()
 uploadFile.onchange = () => {
   uploadResult.hidden = uploadProgress.hidden = true
   if (uploadDestination) {
-    uploadMessage.textContent = 'Upload to ' + uploadDestination.host + '.'
+    uploadMessage.textContent = 'Ready to send to ' + uploadDestination.host + '.'
   }
 }
 uploadForm.onsubmit = event => {
@@ -1385,9 +1576,9 @@ uploadForm.onsubmit = event => {
   uploadFile.disabled = uploadSend.disabled = true
   uploadResult.hidden = true
   uploadProgress.hidden = false
-  uploadClose.textContent = 'Cancel upload'
+  uploadClose.textContent = 'Cancel'
   uploadProgress.value = 0
-  uploadMessage.textContent = 'Uploading ' + file.name + '…'
+  uploadMessage.textContent = 'Sending ' + file.name + '…'
   request.open('POST', scope + '/api/upload?' + query)
   request.setRequestHeader('X-WinControl-Control', token)
   request.setRequestHeader('Content-Type', 'application/octet-stream')
@@ -1403,7 +1594,7 @@ uploadForm.onsubmit = event => {
     if (request.status === 201) {
       uploadPath.value = JSON.parse(request.responseText).path
       uploadResult.hidden = false
-      uploadMessage.textContent = uploadDestination.folder === '~/Uploads' ? 'File saved in the remote Uploads folder.' : 'Upload complete. Copy the file to a Windows folder to keep it after disconnecting.'
+      uploadMessage.textContent = uploadDestination.folder === '~/Uploads' ? 'File saved in the remote Uploads folder.' : 'File sent. Copy the file to a Windows folder to keep it after disconnecting.'
       uploadPath.focus()
     } else {
       uploadMessage.textContent = request.responseText.trim() || 'The upload was interrupted.'
@@ -1429,7 +1620,7 @@ function stopSound() {
   playback.controller.abort()
   resetSound(playback)
   void playback.context.close()
-  soundButton.textContent = 'Sound off'
+  soundButton.querySelector('span').textContent = 'Sound off'
   soundButton.setAttribute('aria-pressed', 'false')
 }
 
@@ -1531,7 +1722,7 @@ soundButton.onclick = async () => {
     const Context = window.AudioContext || window.webkitAudioContext
     const context = new Context({latencyHint:'interactive'})
     playback = sound = {context, controller:new AbortController(), sources:new Set(), next:0}
-    soundButton.textContent = 'Sound on'
+    soundButton.querySelector('span').textContent = 'Sound on'
     soundButton.setAttribute('aria-pressed', 'true')
     await context.resume()
     if (sound === playback) void listenToWindows(playback)
@@ -1546,5 +1737,9 @@ updateStatus()
 void updateSessions()
 setInterval(() => { if (!document.hidden) void updateSessions() }, 3000)
 window.addEventListener('focus', updateSessions)
+// A new picture shows at once, then refreshes every two seconds.
+let ownTick = 0
+setInterval(() => { if (!ownCard?.drawn || ++ownTick % 8 === 0) drawOwnCard() }, 250)
+setInterval(updateCards, 5000)
 </script>
 </html>

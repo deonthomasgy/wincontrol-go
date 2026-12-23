@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf16"
+
+	"golang.org/x/image/draw"
 )
 
 // Direct mode: wincontrol holds the RDP or VNC connection. The connection lives in
@@ -541,7 +543,8 @@ func (d *directSession) feed(ctx context.Context, out io.Writer, width, height, 
 }
 
 // Encodes the screen as jpeg, png, or webp.
-func (d *directSession) screenshot(ctx context.Context, format string) ([]byte, error) {
+// A width above zero scales a larger desktop down to it, keeping its shape.
+func (d *directSession) screenshot(ctx context.Context, format string, width int) ([]byte, error) {
 	frame, w, h, _, ok := d.snapshot(nil, false)
 	if !ok {
 		return nil, errNotConnected
@@ -550,6 +553,11 @@ func (d *directSession) screenshot(ctx context.Context, format string) ([]byte, 
 		frame[i], frame[i+2], frame[i+3] = frame[i+2], frame[i], 0xff
 	}
 	picture := &image.RGBA{Pix: frame, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}
+	if width > 0 && width < w {
+		small := image.NewRGBA(image.Rect(0, 0, width, max(1, (h*width+w/2)/w)))
+		draw.BiLinear.Scale(small, small.Rect, picture, picture.Rect, draw.Src, nil)
+		picture = small
+	}
 	var out bytes.Buffer
 	switch format {
 	case "jpeg":

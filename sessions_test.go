@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
 	"image/png"
 	"io"
 	"net/http/httptest"
@@ -126,6 +127,8 @@ func TestSessionRouting(t *testing.T) {
 		}
 	}
 	checkDesktop(root, one.Host, 8, 100)
+	expectCode(root, "GET", "/api/screenshot?format=png&width=8", nil, 400)
+	expectCode(root, "GET", "/api/screenshot?format=png&width=wide", nil, 400)
 	// Racing opens must reuse one ID and one connection.
 	var wg sync.WaitGroup
 	ids := make(chan string, 8)
@@ -344,6 +347,30 @@ func TestParallelRDPContexts(t *testing.T) {
 				t.Error("another session ended this context")
 			}
 			e.close()
+		}
+	}
+}
+
+// The pages ask for a small picture of each desktop. It keeps its shape and
+// colors, and a desktop smaller than the requested width keeps its size.
+func TestScreenshotWidth(t *testing.T) {
+	const w, h = 160, 100
+	e := &vncEngine{ctx: t.Context(), width: w, height: h, frame: bytes.Repeat([]byte{30, 60, 200, 0}, w*h), hasPixels: true, seq: 1}
+	d := &directSession{engine: e, connected: true}
+	for width, want := range map[int]image.Point{0: {w, h}, 40: {40, 25}, 500: {w, h}} {
+		data, err := d.screenshot(t.Context(), "png", width)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := img.Bounds().Size(); got != want {
+			t.Errorf("width %d: got %v, want %v", width, got, want)
+		}
+		if r, g, b, _ := img.At(5, 5).RGBA(); r>>8 != 200 || g>>8 != 60 || b>>8 != 30 {
+			t.Errorf("width %d: wrong color %d %d %d", width, r>>8, g>>8, b>>8)
 		}
 	}
 }

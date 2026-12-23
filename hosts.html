@@ -2,254 +2,488 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Saved hosts · WinControl</title>
+<title>Desktops · WinControl</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#202b3c;font:15px/1.5 system-ui,sans-serif}button,input,select{font:inherit}label[hidden]{display:none}button,a{cursor:pointer}button{padding:10px 17px;border:1px solid #cbd5e1;border-radius:9px;background:white;color:inherit}button:hover{background:#edf2f8}button:disabled{opacity:.5;cursor:wait}a{color:#245fce}aside{position:fixed;inset:0 auto 0 0;width:230px;padding:36px 24px;background:#e8edf4;border-right:1px solid #dce3ed}aside strong{display:block;margin-bottom:45px;font-size:21px}aside a{display:block;padding:13px;text-decoration:none;border-radius:9px}aside a:first-of-type{background:#d7e3f6;font-weight:600}main{margin-left:230px;padding:35px 48px;max-width:1600px}header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:35px}h1{font-size:28px;margin:0 auto 0 0}input,select{border:1px solid #ccd5e1;border-radius:8px;padding:11px 13px;background:white;min-width:0}#search{width:220px}.primary{background:#245fce;color:white;border-color:#245fce}.primary:hover{background:#194ca9}#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:20px}.card{background:white;padding:22px;border:1px solid #dce3ed;border-radius:15px;display:grid;grid-template-columns:65px 1fr;gap:17px;align-items:center}.monitor{width:65px;height:53px;border:2px solid #a5b8d7;border-radius:8px;background:linear-gradient(135deg,#cbdaf2,#677fae);box-shadow:inset 0 0 0 6px #e5ecf7}.card h2{font-size:18px;margin:0;overflow-wrap:anywhere}.card p{margin:3px 0;color:#68768a;overflow-wrap:anywhere}.actions{grid-column:1/-1;display:flex;gap:8px}.actions button:last-child{margin-left:auto}.badge{color:#245fce;font-size:13px}#message{min-height:24px;color:#ac362e;margin-bottom:15px}dialog{width:min(520px,94vw);border:1px solid #d1d9e6;border-radius:17px;padding:28px;color:inherit}dialog::backdrop{background:#16243c66}dialog h2{margin-top:0}form{display:grid;gap:14px}label{display:grid;gap:5px;font-weight:500}small{color:#68768a;font-weight:400}.row{display:flex;gap:10px;justify-content:flex-end;margin-top:10px}#scan-results{display:grid;gap:9px;margin-top:18px}#scan-results div{display:flex;align-items:center;justify-content:space-between;padding:10px;border:1px solid #dce3ed;border-radius:9px}#empty{color:#68768a;padding:65px 0}#notice{color:#68768a;margin-bottom:25px}.error{color:#ac362e}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #79a6ee;outline-offset:3px}@media(max-width:760px){aside{position:static;width:auto;display:flex;align-items:center;gap:10px;padding:12px}aside strong{margin:0 auto 0 0}main{margin:0;padding:24px}#grid{grid-template-columns:1fr}#search{width:100%}}
-#grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr)) }
-.card { grid-template-columns:58px minmax(0,1fr); align-content:start }
-.monitor { width:58px; height:48px }
-.card[data-connected] .monitor { background:linear-gradient(135deg,#c4e9dc,#227861); border-color:#65a995 }
-.badge { display:inline-block; margin-block-start:.35rem; padding:.12rem .5rem; border-radius:6px; background:#ebf0fe; color:#284f9c; font-size:.83rem }
-.card[data-connected] .badge { background:#e4f6ee; color:#176445 }
-.card p, #notice, small { color:#526074 }
-.actions { align-items:center; flex-wrap:wrap }
-.actions :is(a,button) { border-radius:9px; font-weight:500; padding:.52rem .74rem; text-decoration:none }
-.actions a { border:1px solid transparent }
-.actions .danger { color:#a12b30 }
-.actions .startup { padding:.2rem .1rem; background:transparent; border:0; color:#245fce; margin-inline-start:0; min-block-size:30px; font-size:.9rem; font-weight:400 }
-.actions .startup:hover { text-decoration:underline }
-.actions button:disabled { cursor:default }
-.actions .startup:last-child { margin-inline-start:0 }
-#message:not(.error) { color:#176445 }
-#disconnect p { overflow-wrap:anywhere }
-#disconnect button[value="close"] { background:#b02d35; border-color:#b02d35; color:white }
-dialog:modal { overscroll-behavior:contain }
-dialog::backdrop { overflow:hidden; overscroll-behavior:contain }
-:where(button,a,input,select):focus-visible { outline:3px solid #245fce; outline-offset:2px }
-@media (pointer:coarse) { .actions :is(a,button) { min-block-size:48px } }
+@font-face { font-family:"Atkinson Hyperlegible Next"; src:url(/font.woff2) format("woff2"); font-weight:400 700; font-display:swap }
+:root { --surround:#232527; --panel:#35383c; --side:#2b2e31; --well:#1b1d1f; --raised:#5a5f65; --hover:#474b50; --line:#54595f; --edge:#7c8288; --ink:#f4f5f6; --soft:#cdd1d6; --live:#5fdb9c; color-scheme:dark }
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body { margin:0; background:var(--surround); color:var(--ink); font:16px/1.45 "Atkinson Hyperlegible Next","Segoe UI",system-ui,sans-serif }
+h1, h2, h3, p { margin:0 }
+button, input { font:inherit; color:inherit }
+button { cursor:pointer }
+button:disabled { opacity:.55; cursor:default }
+:is(a,button,input):focus-visible { outline:3px solid var(--ink); outline-offset:2px }
+svg { flex:none; fill:none; stroke:currentColor; stroke-linecap:round; stroke-linejoin:round }
+.page { max-width:1200px; margin:0 auto; padding:0 24px 56px; display:flex; flex-direction:column; gap:44px }
+header { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding-top:28px }
+h1 { margin-right:auto; font-size:26px; line-height:1.2; font-weight:700 }
+h2 { font-size:19px; line-height:1.3; font-weight:700 }
+.solid, .line, .plain { display:inline-flex; align-items:center; justify-content:center; min-height:42px; padding:0 18px; border:1px solid #0000; border-radius:6px; background:none; font-weight:700; text-decoration:none; white-space:nowrap }
+.solid { background:var(--ink); color:#1d1f21 }
+.solid:hover:enabled, a.solid:hover { background:#fff }
+.line { padding:0 14px; border-color:var(--edge); font-weight:600 }
+.plain { padding:0 14px; color:var(--ink); font-weight:600 }
+.line:hover:enabled, .plain:hover:enabled { background:var(--hover) }
+.danger { color:#ffb8a6 }
+input { min-width:0; height:44px; padding:0 12px; border:1px solid var(--edge); border-radius:6px; background:var(--well) }
+input::placeholder { color:#a9afb5; opacity:1 }
+#search { flex:1 1 180px; max-width:300px }
+header .solid { min-height:44px }
+#message { margin:-20px 0; padding:12px 16px; border-radius:8px; background:var(--panel) }
+#message.error { background:#4a221a; color:#ffe4da }
+#message:empty { display:none }
+section { display:flex; flex-direction:column; gap:16px }
+#open { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(420px,100%),1fr)); gap:36px 32px }
+article { display:flex; flex-direction:column; gap:14px; min-width:0 }
+.shot { position:relative; display:block; border-radius:3px; color:inherit; text-decoration:none; box-shadow:0 0 0 1px #6a7076 }
+.shot:hover { box-shadow:0 0 0 3px var(--ink) }
+.shot canvas { display:block; width:100%; aspect-ratio:8/5; object-fit:contain; border-radius:3px; background:var(--well) }
+article:not([data-connected]) canvas[data-drawn] { filter:grayscale(1) brightness(.35) }
+.shot span { position:absolute; inset:0; display:grid; place-content:center; padding:24px; text-align:center; font-weight:600 }
+.about { display:flex; flex-wrap:wrap; align-items:flex-start; gap:10px 14px }
+.about > div { flex:1 1 220px; min-width:0; display:flex; flex-direction:column; align-items:flex-start; gap:3px }
+h3 { display:flex; align-items:center; gap:9px; max-width:100%; font-size:19px; line-height:1.3; font-weight:700; overflow-wrap:anywhere }
+h3::before { content:""; flex:none; width:10px; height:10px; border:2px solid var(--soft); border-radius:50% }
+[data-connected] h3::before { background:var(--live); border-color:var(--live) }
+.about p { max-width:100%; color:var(--soft); overflow-wrap:anywhere }
+.link { min-height:24px; padding:0; border:0; background:none; text-align:left; text-decoration:underline; text-underline-offset:3px }
+table { width:100%; border-collapse:separate; border-spacing:0 }
+th, td { padding:11px 16px 11px 0; border-top:1px solid var(--line); text-align:left; font-weight:400; color:#dde0e3; overflow-wrap:anywhere }
+thead th { border-top:0; padding-block:0 6px; font-size:14px; color:var(--soft) }
+tbody th { width:26%; font-weight:700; color:var(--ink) }
+tbody th small { display:block; font-size:14px; font-weight:400; color:var(--soft) }
+td:last-child, th:last-child { padding-right:0 }
+.actions { display:flex; justify-content:flex-end; gap:10px }
+#empty { color:var(--soft) }
+
+dialog { width:min(940px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); padding:0; border:0; border-radius:10px; color:inherit; background:var(--panel); box-shadow:0 24px 80px #000a; overflow:auto; overscroll-behavior:contain }
+#editor:has(#scanner[hidden]) { width:min(640px,calc(100vw - 32px)) }
+dialog::backdrop { background:#121315c2 }
+#disconnect { width:min(480px,calc(100vw - 32px)); padding:28px }
+#disconnect h2 { font-size:22px; margin-bottom:10px }
+#disconnect .row { margin-top:22px }
+.sides { display:flex; flex-wrap:wrap }
+.side { flex:1 1 300px; display:flex; flex-direction:column; gap:16px; padding:28px 24px; background:var(--side) }
+.side h2 { font-size:17px; line-height:1.4 }
+#scan-form { display:flex; align-items:flex-end; gap:8px }
+#scan-form label { flex:1; min-width:0; display:grid; gap:6px; font-size:14px; color:var(--soft) }
+#scan-form input { width:100%; font-size:15px; height:42px }
+#scan-status { color:var(--soft); font-size:15px }
+#found { display:flex; flex-direction:column; gap:4px; margin:0 -12px }
+#found button { display:flex; align-items:center; gap:12px; min-height:56px; padding:6px 12px; border:0; border-radius:6px; background:none; text-align:left; opacity:1 }
+#found button:hover:enabled { background:var(--hover) }
+#found button[aria-pressed=true] { background:var(--raised) }
+#found span { flex:1; display:flex; flex-direction:column; font-weight:600 }
+#found small { font-size:14px; font-weight:400; color:var(--soft) }
+#found [aria-pressed=true] small { color:var(--ink) }
+#found button:not([aria-pressed=true]) svg { display:none }
+#host-form { flex:999 1 480px; min-width:0; display:flex; flex-direction:column; gap:22px; padding:28px }
+#editor-title { font-size:24px; line-height:1.2 }
+.switch { display:grid; grid-template-columns:1fr 1fr; gap:3px; margin:0; padding:3px; border:0; border-radius:8px; background:var(--surround) }
+.switch label { position:relative; display:grid; place-content:center; min-height:44px; padding:4px 8px; border-radius:6px; color:var(--soft); font-weight:600; line-height:1.2; text-align:center; cursor:pointer }
+.switch input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer }
+.switch label:has(:checked) { background:var(--raised); color:#fff }
+.switch label:has(:focus-visible) { outline:3px solid var(--ink); outline-offset:2px }
+.fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); gap:18px 16px }
+.fields label { display:flex; flex-direction:column; gap:6px; font-weight:600 }
+.fields input { width:100%; font-weight:400 }
+.fields small, .check small { font-size:14px; font-weight:400; color:var(--soft) }
+.check { display:flex; align-items:center; gap:12px; min-height:44px; cursor:pointer }
+.check input { flex:none; width:22px; height:22px; margin:0; accent-color:var(--ink) }
+.check small { display:block }
+.row { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:10px }
+.row .solid, .row .line, .row .plain { min-height:44px }
+.row .plain:first-child { margin:0 auto 0 -14px }
+.error { color:#ffb8a6 }
+#form-error:empty { display:none }
+@media (max-width:640px) {
+  h1 { width:100% }
+  #search { max-width:none }
+  td:nth-child(3), td:nth-child(4), th:nth-child(3), th:nth-child(4) { display:none }
+  th, td { padding-right:10px }
+  .actions { gap:4px }
+  .actions .plain { padding:0 8px }
+}
 </style>
-<aside><strong>WinControl</strong><a href="/hosts">Saved hosts</a><a id="return" href="/">Desktop ↗</a></aside>
-<main>
-<header><h1>Saved hosts</h1><input id="search" type="search" aria-label="Search hosts" placeholder="Search hosts"><button id="scan-open">Scan network</button><button id="add" class="primary">+ Add host</button></header>
-<p id="notice">Open a desktop in this tab. Other sessions stay connected until you disconnect them.</p>
-<div id="message" role="status"></div><div id="grid"></div><p id="empty" hidden></p>
-</main>
+<div class="page">
+  <header>
+    <h1>WinControl</h1>
+    <input id="search" type="search" aria-label="Search desktops" placeholder="Search desktops">
+    <button type="button" id="add" class="solid">Add desktop</button>
+  </header>
+  <div id="message" role="status"></div>
+  <section id="open-section" aria-labelledby="open-title" hidden>
+    <h2 id="open-title">Open now</h2>
+    <div id="open"></div>
+  </section>
+  <section id="saved-section" aria-labelledby="saved-title" hidden>
+    <h2 id="saved-title">Not connected</h2>
+    <table>
+      <thead><tr><th scope="col">Name</th><th scope="col">Address</th><th scope="col">Connection</th><th scope="col">User</th><th scope="col" aria-label="Actions"></th></tr></thead>
+      <tbody id="saved"></tbody>
+    </table>
+  </section>
+  <p id="empty" hidden></p>
+</div>
 <dialog id="disconnect" aria-labelledby="disconnect-title">
- <h1 id="disconnect-title">Disconnect desktop?</h1>
- <p id="disconnect-message"></p>
- <form method="dialog"><div class="row"><button value="cancel" autofocus>Cancel</button><button value="close">Disconnect</button></div></form>
+  <h2 id="disconnect-title">Disconnect?</h2>
+  <p id="disconnect-message"></p>
+  <form method="dialog"><div class="row"><button class="line" value="cancel" autofocus>Cancel</button><button class="solid" id="disconnect-confirm" value="close">Disconnect</button></div></form>
 </dialog>
-<dialog id="editor" aria-labelledby="editor-title"><h2 id="editor-title">Add host</h2><form id="host-form" aria-labelledby="editor-title" method="post" action="/api/hosts">
-<input name="id" type="hidden">
-<label>Name<input name="name" required maxlength="160" placeholder="Office workstation"></label>
-<label>Connection<select name="protocol"><option value="rdp">Windows · RDP</option><option value="vnc">VNC over SSH</option></select></label>
-<label><span id="address-label">Address</span><input name="host" required maxlength="253" placeholder="192.168.1.20 or server:3389"></label>
-<label>Username<input name="user" required autocomplete="username"></label>
-<label id="vnc-port-label" hidden>VNC port on remote loopback<input name="vncPort" type="number" min="1" max="65535" placeholder="5900"></label>
-<label id="domain-label">Domain <small>Optional</small><input name="domain"></label>
-<label><span id="password-label">Password</span><input name="password" type="password" aria-describedby="password-hint" autocomplete="new-password"><small id="password-hint">Stored privately on the WinControl server.</small></label>
-<label>Resolution <small><span id="size-hint">Optional · defaults to 1536x960</span></small><input name="size" pattern="[1-9][0-9]{2,4}x[1-9][0-9]{2,4}" placeholder="1536x960"></label>
-<p id="form-error" class="error" role="alert"></p><div class="row"><button type="button" id="cancel-edit">Cancel</button><button class="primary" id="save">Save host</button></div>
-</form></dialog>
-<dialog id="scanner" aria-labelledby="scan-title"><h2 id="scan-title">Find desktops</h2><form id="scan-form" aria-labelledby="scan-title"><label>Look for<select id="scan-protocol"><option value="rdp">RDP (port 3389)</option><option value="vnc">SSH (port 22, for VNC over SSH)</option></select></label><label>Subnet<input id="subnet" required placeholder="192.168.1.0/24" value="192.168.1.0/24"></label><div class="row"><button type="button" id="close-scan">Close</button><button class="primary" id="scan">Scan network</button></div></form><p id="scan-status" role="status"></p><div id="scan-results"></div></dialog>
+<dialog id="editor" aria-labelledby="editor-title">
+  <div class="sides">
+    <div class="side" id="scanner">
+      <h2>Find on your network</h2>
+      <form id="scan-form">
+        <label>Subnet<input id="subnet" required value="192.168.1.0/24"></label>
+        <button class="line" id="scan">Scan</button>
+      </form>
+      <p id="scan-status" role="status"></p>
+      <div id="found"></div>
+    </div>
+    <form id="host-form" aria-labelledby="editor-title" method="post" action="/api/hosts">
+      <h2 id="editor-title">Add a desktop</h2>
+      <input name="id" type="hidden">
+      <fieldset class="switch" aria-label="Type of desktop">
+        <label><input type="radio" name="protocol" value="rdp" checked>Windows, over RDP</label>
+        <label><input type="radio" name="protocol" value="vnc">Linux, VNC over SSH</label>
+      </fieldset>
+      <div class="fields">
+        <label><span id="address-label">Address</span><input name="host" required maxlength="253" placeholder="192.168.1.20 or server:3389"></label>
+        <label>Name<input name="name" required maxlength="160" placeholder="Office workstation"></label>
+        <label>Username<input name="user" required autocomplete="username"></label>
+        <label><span id="password-label">Password</span><input name="password" type="password" aria-describedby="password-hint" autocomplete="new-password"><small id="password-hint"></small></label>
+        <label id="domain-label">Domain, optional<input name="domain"></label>
+        <label id="vnc-port-label" hidden>VNC port<input name="vncPort" type="number" min="1" max="65535" placeholder="5900"></label>
+        <label>Resolution, optional<input name="size" pattern="[1-9][0-9]{2,4}x[1-9][0-9]{2,4}" title="Width x height, such as 1536x960" placeholder="1536x960"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="startup"><span>Open this desktop when WinControl starts<small id="startup-hint"></small></span></label>
+      <p id="form-error" class="error" role="alert"></p>
+      <div class="row">
+        <button type="button" class="plain" id="cancel-edit">Cancel</button>
+        <button type="button" class="plain danger" id="delete">Delete</button>
+        <button class="line" id="save">Save</button>
+        <button class="solid" id="save-connect">Save and connect</button>
+      </div>
+    </form>
+  </div>
+</dialog>
 <script>
 const $ = selector => document.querySelector(selector)
 let token = localStorage.getItem('control') || sessionStorage.getItem('control') || ''
 const candidate = new URLSearchParams(location.hash.slice(1)).get('control')
 if (candidate && /^[a-f0-9]{64}$/.test(candidate)) { token = candidate; localStorage.setItem('control',token); history.replaceState(null,'',location.pathname + location.search) }
-const from = new URL(location.href).searchParams.get('from')
-if (/^[a-f0-9]{32}$/.test(from)) $('#return').href = '/s/' + from + '/'
-let hosts = [], active = '', busy = false, sessions = []
+let hosts = [], active = '', busy = false, sessions = [], loaded = false
 const sessionURL = session => '/s/' + encodeURIComponent(session.id) + '/'
-const disconnectDialog = $('#disconnect')
-function confirmDisconnect(session) {
- $('#disconnect-message').textContent = 'This closes ' + session.name + ' for every viewer and agent using it. Other desktops stay connected.'
- disconnectDialog.returnValue = ''
- disconnectDialog.showModal()
- disconnectDialog.addEventListener('close', async () => {
-  const confirmed = disconnectDialog.returnValue === 'close'
-  disconnectDialog.returnValue = ''
-  if (!confirmed) return
-  await change(async () => {
-   await api('/api/sessions/' + encodeURIComponent(session.id), {method:'DELETE'})
-   message('Disconnected ' + session.name + '.')
-  })
- }, {once:true})
-}
-async function change(action) {
- if (busy) return
- busy = true
- try { await action() }
- catch (error) { message(error) }
- finally { busy = false; await load() }
+const configured = {id:'config', name:'Configured desktop', host:'rdp.conf', user:'', configured:true}
+const connection = protocol => protocol === 'vnc' ? 'Linux, VNC over SSH' : 'Windows, RDP'
+function make(tag, className, text) {
+  const element = document.createElement(tag)
+  if (className) element.className = className
+  if (text) element.textContent = text
+  return element
 }
 async function api(path, options = {}) {
- const response = await fetch(path,{...options,headers:{'X-WinControl-Control':token,'Content-Type':'application/json'}})
- if (!response.ok) throw Error(await response.text())
- return response.status === 204 ? null : response.json()
+  const response = await fetch(path, {...options, headers:{'X-WinControl-Control':token,'Content-Type':'application/json'}})
+  if (!response.ok) throw Error((await response.text()).trim())
+  return response.status === 204 ? null : response.json()
 }
 function message(value) {
- $('#message').classList.toggle('error', value instanceof Error)
- $('#message').textContent = value.message || value
+  $('#message').classList.toggle('error', value instanceof Error)
+  $('#message').textContent = value.message || value
 }
-function edit(host = {}) {
- $('#host-form').reset()
- for (const field of ['id','name','host','user','domain','size']) $('#host-form').elements[field].value = host[field] || ''
- const fields = $('#host-form').elements
- fields.protocol.value = host.protocol || 'rdp'
- fields.vncPort.value = host.vncPort || ''
- function updateFields() {
-  const linux = fields.protocol.value === 'vnc'
-  const keep = host.hasPassword && fields.protocol.value === (host.protocol || 'rdp')
-  fields.password.required = !linux && !keep
-  fields.domain.disabled = $('#domain-label').hidden = linux
-  fields.vncPort.disabled = $('#vnc-port-label').hidden = !linux
-  $('#address-label').textContent = linux ? 'SSH address (optional :port)' : 'Address'
-  fields.host.placeholder = linux ? '192.168.1.20 or server:22' : '192.168.1.20 or server:3389'
-  $('#password-label').textContent = linux ? 'VNC password' : 'Password'
-  $('#password-hint').textContent = keep ? 'Leave blank to keep the saved password.' : linux ? 'Optional. SSH uses the WinControl server’s key or agent.' : 'Stored privately on the WinControl server.'
-  $('#size-hint').textContent = linux ? 'Optional · keeps the current Linux display size' : 'Optional · defaults to 1536x960'
- }
- fields.protocol.onchange = () => {fields.password.value = ''; updateFields()}
- updateFields()
- $('#form-error').textContent = ''
- $('#editor-title').textContent = host.id ? 'Edit host' : 'Add host'
- $('#editor').showModal()
+async function change(action) {
+  if (busy) return
+  busy = true
+  render()
+  try { await action() }
+  catch (error) { message(error) }
+  finally { busy = false; await load() }
+}
+async function connect(host) {
+  message('Connecting to ' + host.name + '…')
+  const opened = await api('/api/hosts/' + encodeURIComponent(host.id) + '/connect', {method:'POST'})
+  location.assign(sessionURL(opened))
+}
+const useOnStartup = id => api('/api/hosts/' + encodeURIComponent(id) + '/startup', {method:'POST'})
+
+const disconnectDialog = $('#disconnect')
+function confirmDisconnect(session) {
+  $('#disconnect-title').textContent = 'Disconnect ' + session.name + '?'
+  $('#disconnect-message').textContent = 'It closes for every viewer and agent using it. Other desktops stay connected.'
+  disconnectDialog.returnValue = ''
+  disconnectDialog.showModal()
+  disconnectDialog.addEventListener('close', async () => {
+    const confirmed = disconnectDialog.returnValue === 'close'
+    disconnectDialog.returnValue = ''
+    if (!confirmed) return
+    await change(async () => {
+      await api('/api/sessions/' + encodeURIComponent(session.id), {method:'DELETE'})
+      message('Disconnected ' + session.name + '.')
+    })
+  }, {once:true})
+}
+
+// Live pictures outlive a redraw of the page, so a refresh never blinks.
+const pictures = new Map()
+function pictureOf(session) {
+  let picture = pictures.get(session.id)
+  if (!picture) {
+    picture = document.createElement('canvas')
+    picture.width = 1120
+    picture.height = 700
+    picture.setAttribute('aria-hidden', 'true')
+    pictures.set(session.id, picture)
+  }
+  return picture
+}
+let drawing = false
+async function updatePictures() {
+  if (drawing || !token || document.hidden) return
+  drawing = true
+  try {
+    for (const session of [...sessions]) {
+      const picture = pictures.get(session.id)
+      if (!session.connected || !picture?.isConnected) continue
+      try {
+        const width = Math.min(1280, Math.max(320, Math.round(picture.clientWidth * (window.devicePixelRatio || 1))))
+        const response = await fetch(sessionURL(session) + 'api/screenshot?format=jpeg&width=' + width, {headers:{'X-WinControl-Control':token}})
+        if (!response.ok) continue
+        const bitmap = await createImageBitmap(await response.blob())
+        picture.width = bitmap.width
+        picture.height = bitmap.height
+        picture.getContext('2d', {alpha:false}).drawImage(bitmap, 0, 0)
+        picture.toggleAttribute('data-drawn', true)
+        bitmap.close()
+      } catch { /* The last picture stays until the next round. */ }
+    }
+  } finally { drawing = false }
+}
+
+function button(label, host, className, onClick) {
+  const element = make('button', className, label)
+  element.type = 'button'
+  element.disabled = busy
+  element.setAttribute('aria-label', label + ' ' + host.name)
+  element.addEventListener('click', onClick)
+  return element
+}
+function startupButton(host, label) {
+  return button(label, host, 'link', () => change(async () => {
+    await useOnStartup(host.id)
+    message(host.name + ' opens the next time WinControl starts.')
+  }))
+}
+function openCard(host, session) {
+  const card = make('article')
+  card.dataset.host = host.id
+  card.toggleAttribute('data-connected', session.connected)
+  const shot = make('a', 'shot')
+  shot.href = sessionURL(session)
+  shot.setAttribute('aria-label', 'Open ' + host.name)
+  shot.append(pictureOf(session))
+  const problem = session.problem ? session.problem[0].toUpperCase() + session.problem.slice(1) : ''
+  if (!session.connected) shot.append(make('span', '', session.waiting ? problem || 'Paused' : 'Connecting…'))
+  const about = make('div', 'about')
+  const text = make('div')
+  const user = session.user || host.user, address = host.configured ? session.host || host.host : host.host
+  text.append(make('h3', '', host.name), make('p', '', (user ? user + ' on ' : '') + address + ', ' + (session.protocol === 'vnc' ? 'VNC over SSH' : 'RDP')))
+  const startup = host.id === (active || 'config')
+  if (session.default || startup) {
+    text.append(make('p', '', session.default && startup ? 'Default desktop, opens at startup' : startup ? 'Opens at startup' : 'Default desktop'))
+  }
+  if (!startup) text.append(startupButton(host, 'Open this one at startup'))
+  const open = make('a', 'solid', 'Open')
+  open.href = shot.href
+  open.setAttribute('aria-label', 'Open ' + host.name)
+  // The picture is the same link, so keyboards stop at the button only.
+  shot.tabIndex = -1
+  about.append(text, button('Disconnect', host, 'line', () => confirmDisconnect(session)), open)
+  card.append(shot, about)
+  return card
+}
+function savedRow(host) {
+  const row = make('tr')
+  row.dataset.host = host.id
+  const name = make('th', '', host.name)
+  name.scope = 'row'
+  const startup = host.id === (active || 'config')
+  if (startup) name.append(make('small', '', 'Opens at startup'))
+  const actions = make('div', 'actions')
+  if (!host.configured) actions.append(button('Edit', host, 'plain', () => edit(host)))
+  else if (!startup) actions.append(startupButton(host, 'Open at startup'))
+  actions.append(button('Connect', host, 'line', () => change(() => connect(host))))
+  const last = make('td')
+  last.append(actions)
+  row.append(name, make('td', '', host.host), make('td', '', host.configured ? 'Set in rdp.conf' : connection(host.protocol)),
+    make('td', '', (host.domain ? host.domain + '\\' : '') + host.user), last)
+  return row
 }
 function render() {
- $('#grid').replaceChildren()
- const query = $('#search').value.toLowerCase()
- const profiles = [...hosts]
- if (sessions.some(s => s.profile === 'config') || !active) {
-  profiles.unshift({id:'config', name:'Configured desktop', host:'rdp.conf', user:'', configured:true})
- }
- const matches = profiles.filter(host => [host.name,host.host,host.user,host.domain].join(' ').toLowerCase().includes(query))
- $('#empty').hidden = matches.length > 0
- $('#empty').textContent = hosts.length ? 'No hosts match your search.' : 'Add your first host or scan your network to find desktops.'
- for (const host of matches) {
-  const session = sessions.find(item => item.profile === host.id)
-  const card = document.createElement('article'); card.className = 'card'
-  card.dataset.host = host.id
-  card.toggleAttribute('data-connected', Boolean(session?.connected))
-  const image = document.createElement('div'); image.className = 'monitor'; image.setAttribute('aria-hidden','true')
-  const info = document.createElement('div')
-  const name = document.createElement('h2'); name.textContent = host.name
-  const address = document.createElement('p'); address.textContent = host.configured ? 'rdp.conf' : host.host + (host.protocol === 'vnc' ? ' · VNC ' + (host.vncPort || 5900) + ' over SSH' : ' · RDP')
-  const user = document.createElement('p'); user.textContent = (host.domain ? host.domain + '\\' : '') + host.user
-  info.append(name,address,user)
-  const startup = host.id === (active || 'config')
-  const state = []
-  if (session) state.push(session.connected ? 'Connected' : session.waiting ? 'Paused' : 'Connecting')
-  if (session?.default) state.push('Default')
-  if (startup) state.push('On startup')
-  if (state.length) {
-   const badge = document.createElement('span')
-   badge.className = 'badge'
-   badge.textContent = state.join(' · ')
-   info.append(badge)
-  }
-  const actions = document.createElement('div')
-  actions.className = 'actions'
-  function action(label, className, onClick) {
-   const button = document.createElement('button')
-   button.type = 'button'
-   button.textContent = label
-   button.className = className
-   button.disabled = busy
-   button.setAttribute('aria-label', label + ' ' + host.name)
-   button.addEventListener('click', onClick)
-   actions.append(button)
-   return button
-  }
-  const profile = '/api/hosts/' + encodeURIComponent(host.id)
-  if (session) {
-   const open = document.createElement('a')
-   open.className = 'primary'
-   open.href = sessionURL(session)
-   open.textContent = 'Open'
-   open.setAttribute('aria-label','Open ' + host.name)
-   actions.append(open)
-   action('Disconnect', 'danger', () => confirmDisconnect(session))
-  } else {
-   action('Connect', 'primary', () => change(async () => {
-    message('Connecting to ' + host.name + '…')
-    const opened = await api(profile + '/connect',{method:'POST'})
-    location.assign(sessionURL(opened))
-   }))
-   if (!host.configured) {
-    action('Edit', '', () => edit(host))
-    action('Delete', 'danger', () => {
-     if (confirm('Delete ' + host.name + '?')) void change(async () => {
-      await api('/api/hosts?id=' + encodeURIComponent(host.id), {method:'DELETE'})
-      message('Deleted ' + host.name + '.')
-     })
-    }).disabled = busy || startup
-   }
-  }
-  if (!startup) action('Use on startup', 'startup', () => change(async () => {
-    await api(profile + '/startup', {method:'POST'})
-    message(host.name + ' will be the default when WinControl next starts.')
-  }))
-  card.append(image,info,actions)
-  $('#grid').append(card)
- }
+  const query = $('#search').value.trim().toLowerCase()
+  const profiles = [...hosts]
+  if (sessions.some(s => s.profile === 'config') || !active) profiles.unshift(configured)
+  const matches = profiles.filter(host => [host.name,host.host,host.user,host.domain].join(' ').toLowerCase().includes(query))
+  const session = host => sessions.find(item => item.profile === host.id)
+  for (const id of pictures.keys()) if (!sessions.some(s => s.id === id)) pictures.delete(id)
+  // The default desktop comes first, as in the viewer.
+  const open = matches.filter(session).sort((a, b) => sessions.indexOf(session(a)) - sessions.indexOf(session(b)))
+  const saved = matches.filter(host => !session(host))
+  $('#open').replaceChildren(...open.map(host => openCard(host, session(host))))
+  $('#saved').replaceChildren(...saved.map(savedRow))
+  $('#open-section').hidden = !loaded || !open.length
+  $('#saved-section').hidden = !loaded || !saved.length
+  $('#empty').hidden = !loaded || (matches.length > 0 && hosts.length > 0)
+  $('#empty').textContent = hosts.length ? 'No desktops match your search.' : 'Add your first desktop. WinControl can find Windows and Linux computers on your network.'
 }
 let generation = 0
 async function load(refresh = false) {
- const request = ++generation
- try {
-  const [store, open] = await Promise.all([api('/api/hosts'), api('/api/sessions')])
-  if (request !== generation || (refresh && (busy || document.querySelector('dialog[open]')))) return
-  const digest = values => JSON.stringify(values.map(s => [s.id,s.connected,s.waiting]))
-  if (refresh && digest(open) === digest(sessions) && active === store.active && JSON.stringify(hosts) === JSON.stringify(store.hosts || [])) return
-  hosts = store.hosts || []
-  active = store.active
-  sessions = open
-  const focus = document.activeElement.closest('.card')
-  const label = document.activeElement.getAttribute('aria-label')
-  const host = focus?.dataset.host
-  render()
-  if (focus) {
-    const next = [...document.querySelectorAll('.card')].find(card => card.dataset.host === host)
-    const replacement = next && [...next.querySelectorAll('.actions [aria-label]')].find(b => b.getAttribute('aria-label') === label)
-    const target = replacement || next?.querySelector('.primary') || $('#search')
-    target.focus()
+  const request = ++generation
+  try {
+    const [store, open] = await Promise.all([api('/api/hosts'), api('/api/sessions')])
+    if (request !== generation || (refresh && (busy || document.querySelector('dialog[open]')))) return
+    const digest = values => JSON.stringify(values.map(s => [s.id,s.connected,s.waiting,s.problem]))
+    if (refresh && digest(open) === digest(sessions) && active === store.active && JSON.stringify(hosts) === JSON.stringify(store.hosts || [])) return
+    hosts = store.hosts || []
+    active = store.active
+    sessions = open
+    loaded = true
+    const focus = document.activeElement.closest('[data-host]')
+    const label = document.activeElement.getAttribute('aria-label')
+    render()
+    if (focus) {
+      const next = [...document.querySelectorAll('[data-host]')].find(item => item.dataset.host === focus.dataset.host)
+      const target = next && ([...next.querySelectorAll('[aria-label]')].find(b => b.getAttribute('aria-label') === label && b.tabIndex >= 0)
+        || next.querySelector('a.solid, .line'))
+      ;(target || $('#search')).focus()
+    }
+    $('#add').disabled = false
+    void updatePictures()
+  } catch (error) {
+    message(token ? error : Error('Open your private control link to manage desktops.'))
+    $('#add').disabled = true
   }
-  $('#add').disabled = $('#scan-open').disabled = false
- }
- catch(error) { message(token ? error : Error('Open your private control link to manage saved hosts.')); $('#add').disabled = $('#scan-open').disabled = true }
 }
-setInterval(() => { if (token && !busy && !document.hidden && !document.querySelector('dialog[open]')) void load(true) }, 3500)
-$('#search').oninput = render
-$('#add').onclick = () => edit()
+
+// Adding and editing share one form. Adding also offers a network scan.
+const form = $('#host-form'), fields = form.elements
+let editing = {}
+function updateFields() {
+  const linux = fields.protocol.value === 'vnc'
+  const keep = editing.hasPassword && fields.protocol.value === (editing.protocol || 'rdp')
+  fields.password.required = !linux && !keep
+  fields.domain.disabled = $('#domain-label').hidden = linux
+  fields.vncPort.disabled = $('#vnc-port-label').hidden = !linux
+  $('#address-label').textContent = linux ? 'SSH address' : 'Address'
+  fields.host.placeholder = linux ? '192.168.1.20 or server:22' : '192.168.1.20 or server:3389'
+  $('#password-label').textContent = linux ? 'VNC password, optional' : 'Password'
+  $('#password-hint').textContent = keep ? 'Leave blank to keep the saved password.' : linux ? 'SSH signs in with the server’s own key.' : 'Stored privately on the WinControl server.'
+  fields.size.placeholder = linux ? 'Keeps the current size' : '1536x960'
+}
+for (const option of fields.protocol) option.onchange = () => { fields.password.value = ''; updateFields(); showFound() }
+fields.host.oninput = showFound
+function edit(host = {}) {
+  editing = host
+  form.reset()
+  for (const field of ['id','name','host','user','domain','size']) fields[field].value = host[field] || ''
+  fields.protocol.value = host.protocol || 'rdp'
+  fields.vncPort.value = host.vncPort || ''
+  updateFields()
+  const startup = Boolean(host.id) && host.id === active
+  $('#startup').checked = $('#startup').disabled = startup
+  $('#startup-hint').textContent = startup ? 'To change this or delete the desktop, choose another one to open at startup.' : ''
+  $('#delete').hidden = !host.id
+  $('#delete').disabled = startup
+  $('#scanner').hidden = Boolean(host.id)
+  $('#form-error').textContent = ''
+  $('#editor-title').textContent = host.id ? 'Edit ' + host.name : 'Add a desktop'
+  showFound()
+  $('#editor').showModal()
+  if (!host.id) fields.host.focus()
+}
+form.onsubmit = async event => {
+  event.preventDefault()
+  const open = event.submitter === $('#save-connect')
+  const profile = Object.fromEntries(new FormData(form))
+  if (profile.vncPort) profile.vncPort = Number(profile.vncPort); else delete profile.vncPort
+  $('#form-error').textContent = ''
+  $('#save').disabled = $('#save-connect').disabled = true
+  try {
+    const known = new Set(hosts.map(host => host.id))
+    const store = await api('/api/hosts', {method:'POST', body:JSON.stringify(profile)})
+    const saved = store.hosts.find(host => profile.id ? host.id === profile.id : !known.has(host.id))
+    // The desktop is saved from here on. A second try must not add it again.
+    fields.id.value = saved.id
+    hosts = store.hosts
+    if ($('#startup').checked && !$('#startup').disabled) await useOnStartup(saved.id)
+    $('#editor').close()
+    message('Saved ' + saved.name + '.')
+    if (open) await change(() => connect(saved))
+    else await load()
+  } catch (error) { $('#form-error').textContent = error.message }
+  finally { $('#save').disabled = $('#save-connect').disabled = false }
+}
+$('#delete').onclick = () => {
+  const host = editing
+  if (!confirm('Delete ' + host.name + '?')) return
+  $('#editor').close()
+  void change(async () => {
+    await api('/api/hosts?id=' + encodeURIComponent(host.id), {method:'DELETE'})
+    message('Deleted ' + host.name + '.')
+  })
+}
 $('#cancel-edit').onclick = () => $('#editor').close()
-$('#host-form').onsubmit = async event => {
- event.preventDefault(); $('#save').disabled = true
- const profile = Object.fromEntries(new FormData(event.target))
- if (profile.vncPort) profile.vncPort = Number(profile.vncPort); else delete profile.vncPort
- try { await api('/api/hosts',{method:'POST',body:JSON.stringify(profile)}); $('#editor').close(); await load() }
- catch(error) { $('#form-error').textContent = error.message }
- finally { $('#save').disabled = false }
+$('#editor').onclose = () => void load()
+$('#add').onclick = () => edit()
+
+// One scan looks for both kinds. A computer that answers to both is listed
+// as each.
+let found = []
+function showFound() {
+  $('#found').replaceChildren(...found.map(item => {
+    const saved = hosts.find(host => (host.protocol || 'rdp') === item.protocol && host.host.replace(/:\d+$/, '') === item.address)
+    const option = make('button')
+    option.type = 'button'
+    option.disabled = Boolean(saved)
+    const text = make('span', '', item.address)
+    text.append(make('small', '', saved ? 'Saved as ' + saved.name : item.protocol === 'vnc' ? 'Linux, SSH' : 'Windows, RDP'))
+    option.append(text)
+    option.insertAdjacentHTML('beforeend', '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" stroke-width="2.5"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg>')
+    option.setAttribute('aria-pressed', String(!saved && fields.host.value === item.address && fields.protocol.value === item.protocol))
+    option.onclick = () => {
+      const place = [...$('#found').children].indexOf(option)
+      if (!fields.name.value || fields.name.value === fields.host.value) fields.name.value = item.address
+      fields.host.value = item.address
+      if (fields.protocol.value !== item.protocol) { fields.protocol.value = item.protocol; fields.password.value = '' }
+      updateFields()
+      showFound()
+      $('#found').children[place].focus()
+    }
+    return option
+  }))
 }
 if (/^(\d{1,3}\.){3}\d{1,3}$/.test(location.hostname) && !location.hostname.startsWith('127.')) $('#subnet').value = location.hostname.replace(/\d+$/, '0/24')
-$('#scan-open').onclick = () => $('#scanner').showModal()
-$('#close-scan').onclick = () => $('#scanner').close()
 $('#scan-form').onsubmit = async event => {
- event.preventDefault(); $('#scan').disabled = true; $('#scan-results').replaceChildren(); $('#scan-status').textContent = 'Scanning…'
- try {
-  const protocol = $('#scan-protocol').value
-  const service = protocol === 'vnc' ? 'SSH' : 'RDP'
-  const addresses = await api('/api/hosts/scan?protocol=' + protocol + '&subnet=' + encodeURIComponent($('#subnet').value.trim()))
-  $('#scan-status').textContent = addresses.length ? addresses.length + ' ' + service + ' hosts found.' : 'No ' + service + ' listeners responded on this subnet.'
-  for (const address of addresses.sort((a,b) => a.localeCompare(b,undefined,{numeric:true}))) {
-   const row = document.createElement('div'); const label = document.createElement('span'); label.textContent = address
-   const button = document.createElement('button'); button.textContent = 'Add host'
-   button.onclick = () => { $('#scanner').close(); edit({host:address,name:address,protocol}) }
-   row.append(label,button); $('#scan-results').append(row)
-  }
- } catch(error) { $('#scan-status').textContent = error.message }
- finally { $('#scan').disabled = false }
+  event.preventDefault()
+  $('#scan').disabled = true
+  found = []
+  showFound()
+  $('#scan-status').textContent = 'Scanning…'
+  try {
+    const subnet = encodeURIComponent($('#subnet').value.trim())
+    const lists = await Promise.all(['rdp','vnc'].map(async protocol =>
+      (await api('/api/hosts/scan?protocol=' + protocol + '&subnet=' + subnet)).map(address => ({address, protocol}))))
+    found = lists.flat().sort((a, b) => a.address.localeCompare(b.address, undefined, {numeric:true}) || a.protocol.localeCompare(b.protocol))
+    $('#scan-status').textContent = found.length ? '' : 'No computers answered on this subnet.'
+    showFound()
+  } catch (error) { $('#scan-status').textContent = error.message }
+  finally { $('#scan').disabled = false }
 }
+$('#search').oninput = () => { render(); void updatePictures() }
+setInterval(() => { if (token && !busy && !document.hidden && !document.querySelector('dialog[open]')) void load(true) }, 3500)
+setInterval(() => { if (!document.querySelector('dialog[open]')) void updatePictures() }, 4000)
+document.addEventListener('visibilitychange', () => void updatePictures())
 load()
 </script>
 </html>

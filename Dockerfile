@@ -8,6 +8,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go *.c *.h viewer.html hosts.html ./
+COPY fonts ./fonts
 ARG VERSION=dev
 RUN go vet . && go build -trimpath -ldflags "-X main.version=$VERSION" -o /out/wincontrol .
 
@@ -18,5 +19,6 @@ RUN apt-get update \
       tesseract-ocr tesseract-ocr-eng imagemagick ca-certificates tzdata \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/wincontrol /usr/local/bin/wincontrol
+COPY fonts/OFL.txt /usr/share/doc/wincontrol/font-license.txt
 ENTRYPOINT ["wincontrol"]
 CMD ["stream"]

@@ -6,3 +6,5 @@
 !*.h
 !viewer.html
 !hosts.html
+!fonts/
+!fonts/*

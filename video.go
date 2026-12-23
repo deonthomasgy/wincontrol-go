@@ -30,6 +30,12 @@ var viewer []byte
 //go:embed hosts.html
 var hostsPage []byte
 
+// Both pages use this font. It ships with the service, since a viewer may be
+// on a network without internet access. See fonts/OFL.txt for its license.
+//
+//go:embed fonts/atkinson-hyperlegible-next.woff2
+var pageFont []byte
+
 // Each reader holds at most one pending frame. A slow reader skips frames.
 type videoFeed struct {
 	pixelReaders int                  // lossless VNC viewers, guarded by mu
@@ -591,7 +597,7 @@ func serveVideo(ctx context.Context, b bridge, direct bool, timeout time.Duratio
 			}) && r.Host != "" {
 				sockets = " ws://" + r.Host + " wss://" + r.Host
 			}
-			w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; media-src blob: 'self'; connect-src 'self'"+sockets+"; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; media-src blob: 'self'; font-src 'self'; connect-src 'self'"+sockets+"; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
 			if endpoint.IP.IsLoopback() {
 				host, _, _ := net.SplitHostPort(r.Host)
 				if host != "localhost" && !net.ParseIP(host).IsLoopback() {

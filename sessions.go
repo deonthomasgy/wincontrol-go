@@ -245,7 +245,7 @@ func (h *sessionHub) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	h.mu.Unlock()
 	if d == nil {
-		http.Error(w, "Session closed. Open Saved hosts to connect.", http.StatusGone)
+		http.Error(w, "Session closed. Open Desktops to connect.", http.StatusGone)
 		return
 	}
 	defer d.requests.Done()
@@ -345,6 +345,11 @@ func (h *sessionHub) routes() http.Handler {
 	mux.HandleFunc("GET /hosts", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(hostsPage)
+	})
+	mux.HandleFunc("GET /font.woff2", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "font/woff2")
+		w.Header().Set("Cache-Control", "public, max-age=604800")
+		w.Write(pageFont)
 	})
 	mux.HandleFunc("GET /api/hosts", admin.savedHosts)
 	mux.HandleFunc("POST /api/hosts", admin.savedHosts)

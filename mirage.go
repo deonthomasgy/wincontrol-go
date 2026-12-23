@@ -81,7 +81,7 @@ func (v *videoFeed) screenshotHandler() http.HandlerFunc {
 		var image []byte
 		var err error
 		if v.direct != nil {
-			if image, err = v.direct.screenshot(ctx, "jpeg"); err != nil {
+			if image, err = v.direct.screenshot(ctx, "jpeg", 0); err != nil {
 				http.Error(w, "Windows is not connected.", http.StatusServiceUnavailable)
 				return
 			}
