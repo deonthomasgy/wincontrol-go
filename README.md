@@ -4,27 +4,36 @@ Control Windows and Linux desktops from a browser or the command line.
 
 WinControl is a Go service that runs on Linux. It connects to Windows over RDP and to Linux over VNC through SSH, keeps those connections open, and gives people and scripts the same live desktops.
 
-![The WinControl viewer showing a live Linux desktop, with small live pictures of two open desktops beside it](docs/images/viewer.png)
+![The WinControl viewer: a live Linux desktop fills the window, with small live pictures of two open desktops and the tools in a rail on the left](docs/images/viewer.png)
 
 ## Features
 
-- **Browser viewer.** Mouse, keyboard, scrolling, full screen, and a picture that fits the window or shows at actual size.
-- **Several desktops at once.** Switch between them per tab. Closing a tab leaves the connection running.
+- **Browser viewer.** Mouse, keyboard, scrolling and full screen, with the desktop fitted to the window or at actual size. It works on phones too.
+- **Several desktops at once.** Click a small live picture to switch. Closing a tab leaves the connection running.
+- **Clear about input.** Amber appears only while your keyboard and mouse are going to the desktop. Choose **Watch** to look without touching anything.
+- **Finds computers for you.** Scan your network for Windows and Linux computers and save the ones you use.
 - **Commands for scripts and agents.** Click, type, press keys, take screenshots, and wait for text to appear on screen using OCR.
 - **GPU video.** H.264 through VAAPI, with JPEG as a fallback. Linux desktops can also use a lossless mode.
-- **Sound, file upload and resolution changes** from the viewer.
+- **Sound, file sending and resolution changes** from the viewer.
 - **Virtual webcam.** Feed a desktop to video apps through v4l2loopback.
 - **Automatic reconnection** after network drops and restarts.
 
 ## Screenshots
 
-Switch desktops from the live pictures on the left:
+**Desktops** shows a live picture of everything that is open, and lists the rest:
 
-![The viewer switched to a second desktop with a terminal open](docs/images/second-desktop.png)
+![Desktops page with live pictures of two open desktops and a table of two that are not connected](docs/images/desktops.png)
 
-| Desktops | Add a desktop |
+| Add a desktop or scan for one | Change size, video and resolution |
 | --- | --- |
-| ![Desktops page with live pictures of two open desktops and a list of two that are not connected](docs/images/saved-hosts.png) | ![Form for adding a desktop that uses VNC over SSH](docs/images/add-host.png) |
+| ![Add a desktop: scan results on the left, and a form for a Linux computer on the right](docs/images/add-desktop.png) | ![The Display panel open over a second desktop that shows a finished build](docs/images/display.png) |
+
+On a phone, the controls sit below the picture:
+
+<p>
+  <img src="docs/images/phone.png" width="280" alt="The viewer on a phone, with Watch and Control, six tools and two desktops below the picture">
+  <img src="docs/images/phone-desktops.png" width="280" alt="The Desktops page on a phone, with live pictures of two open desktops">
+</p>
 
 The desktops shown are demo containers.
 
