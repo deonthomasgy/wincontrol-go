@@ -519,6 +519,8 @@ func cameraLoop(ctx context.Context, b bridge, hub *sessionHub, setting, url str
 func serveVideo(ctx context.Context, b bridge, direct bool, timeout time.Duration, args []string) error {
 	flags := flag.NewFlagSet("stream", flag.ContinueOnError)
 	address := flags.String("listen", "0.0.0.0:8765", "viewer listen address")
+	allow := flags.String("allow", "tailscale", "networks that may connect besides this machine: tailscale, all, or addresses such as 192.168.1.0/24, separated by commas")
+	hosts := flags.String("host", "", "extra host names that viewer URLs may use, separated by commas")
 	device := flags.String("device", "auto", "webcam: auto, off, or a V4L2 loopback device path")
 	fps := flags.Int("fps", 60, "capture rate (1-60 frames per second)")
 	video := flags.String("video", "diff", "browser video unless a viewer chooses: diff sends changed frames only, full sends every frame with a full image each second")
@@ -526,7 +528,7 @@ func serveVideo(ctx context.Context, b bridge, direct bool, timeout time.Duratio
 		return err
 	}
 	if flags.NArg() != 0 || *fps < 1 || *fps > 60 || (*video != "diff" && *video != "full") {
-		return errors.New("usage: wincontrol stream [--listen HOST:PORT] [--device auto|off|/dev/videoN] [--fps 1..60] [--video diff|full]")
+		return errors.New("usage: wincontrol stream [--listen HOST:PORT] [--allow tailscale|all|NETWORK,...] [--host NAME,...] [--device auto|off|/dev/videoN] [--fps 1..60] [--video diff|full]")
 	}
 	if *device != "off" && *device != "auto" {
 		info, err := os.Stat(*device)
@@ -568,6 +570,10 @@ func serveVideo(ctx context.Context, b bridge, direct bool, timeout time.Duratio
 		}
 	}
 	url := "http://" + net.JoinHostPort(ip.String(), strconv.Itoa(endpoint.Port))
+	access, err := newViewerAccess(*allow, *hosts, endpoint.IP.IsLoopback())
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	token, err := b.controlToken(strconv.Itoa(endpoint.Port), true)
@@ -598,12 +604,9 @@ func serveVideo(ctx context.Context, b bridge, direct bool, timeout time.Duratio
 				sockets = " ws://" + r.Host + " wss://" + r.Host
 			}
 			w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; media-src blob: 'self'; font-src 'self'; connect-src 'self'"+sockets+"; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
-			if endpoint.IP.IsLoopback() {
-				host, _, _ := net.SplitHostPort(r.Host)
-				if host != "localhost" && !net.ParseIP(host).IsLoopback() {
-					http.Error(w, "Use the loopback viewer address", http.StatusForbidden)
-					return
-				}
+			if problem := access.problem(r); problem != "" {
+				http.Error(w, problem, http.StatusForbidden)
+				return
 			}
 			mux.ServeHTTP(w, r)
 		}),

@@ -103,7 +103,7 @@ wincontrol disconnect 'Test console'
 - `--session` and `disconnect` take a live **session ID** or an exact, unique name. A command resolves its target once, including input, OCR waits, and the final screenshot. Use the session ID for a sequence of commands that should stop if someone closes and reopens the desktop.
 - Reconnects and network retries keep the session ID. Disconnecting or restarting the service invalidates the ID and its viewer URL. Open a fresh link from **Desktops**. Stale commands fail without sending input to another desktop.
 - The **Default** desktop serves the base viewer URL, the webcam and commands without `--session`. Disconnecting it leaves those routes offline until that profile is opened again. **Open this one at startup** chooses the default for the next service start. Only that profile opens automatically. The original `rdp.conf` desktop is available with `wincontrol connect config` when there is no saved profile named `config`.
-- The default desktop remains publicly viewable on the configured listener. The control link grants access to **all** desktops, even if its initial URL points at only one session. The legacy bridge supports one desktop.
+- Every device that can connect to the service can view the default desktop without the control link. The control link grants access to **all** desktops, even if its initial URL points at only one session. The legacy bridge supports one desktop.
 
 ### Session HTTP API
 
@@ -121,7 +121,7 @@ Use `/s/{sessionID}/` for the viewer. Prefix desktop routes with `/s/{sessionID}
 
 ## Live desktop and virtual webcam
 
-Run `wincontrol stream` to serve the desktop at `http://HOST:8765/` and attach a Linux virtual webcam when it becomes available. The default listener is `0.0.0.0:8765`. Anyone who can reach the port can view the default desktop. The viewer supports full screen. Video applications can also read the Motion JPEG feed at `/stream.mjpeg` or the H.264 feed at `/desktop.mp4?video=full`. Plain `/desktop.mp4` is timed for the browser viewer: it places each frame it sends one frame interval after the last, however much time passed, so it does not suit recording or timed playback.
+Run `wincontrol stream` to serve the desktop at `http://HOST:8765/` and attach a Linux virtual webcam when it becomes available. The default listener is `0.0.0.0:8765`, which accepts connections from this machine and Tailscale only. Any of those devices can view the default desktop. [Who can connect](#who-can-connect) explains how to change that. The viewer supports full screen. Video applications can also read the Motion JPEG feed at `/stream.mjpeg` or the H.264 feed at `/desktop.mp4?video=full`. Plain `/desktop.mp4` is timed for the browser viewer: it places each frame it sends one frame interval after the last, however much time passed, so it does not suit recording or timed playback.
 
 ```sh
 wincontrol stream --listen 0.0.0.0:8765 --fps 60 --video diff
@@ -140,6 +140,17 @@ If a newly created loopback camera advertises 30 FPS to webcam applications, run
 Use `--device /dev/videoN` to select an existing loopback device, or `--device off` for the viewer alone. Use `--listen 127.0.0.1:8765` for a local-only viewer. The stream runs until interrupted. Browser capture starts when a viewer connects and stops after the last one disconnects. The webcam feed runs while its device exists and, on a host-network bridge, the FreeRDP window is present.
 
 The default target is 60 FPS. Set `--fps` to any integer from 1 to 60 to adjust it. The FPS counter reports frames sent to that viewer in the last second.
+
+### Who can connect
+
+The service checks every request before it answers, video and input included:
+
+- **Network.** Connections from the machine running WinControl are always accepted. `--allow` lists the others: `tailscale` (the default), `all`, or addresses and ranges such as `192.168.1.0/24`, separated by commas. The list replaces the default, so include `tailscale` to keep it: `--allow tailscale,192.168.1.0/24`. `--allow ''` accepts this machine only.
+- **Host name.** The viewer URL must use an IP address, `localhost`, a name without dots, or a name ending in `.ts.net`. Otherwise a website could point its own name at WinControl and read the desktop through your browser. List any other name you use with `--host desktop.example.com`. A service listening on a loopback address accepts only loopback addresses, `localhost` and the names in `--host`.
+
+Other requests get a 403 page that says which check failed. The service log names each refused address and host name once. A reverse proxy on the same machine counts as this machine, so it must limit its own visitors.
+
+With Docker, set the options in `compose.yaml`, for example `command: ["stream", "--allow", "tailscale,192.168.1.0/24"]`.
 
 ### GPU video
 
@@ -176,7 +187,7 @@ The viewer scales the desktop to fill the window and keeps its shape. Open **Dis
 To control the desktop, run this on the WinControl host, using the viewer address you open in your browser:
 
 ```sh
-wincontrol control-link http://192.168.1.10:8765
+wincontrol control-link http://my-server:8765
 ```
 
 Open the private link once. The browser remembers access for that viewer address. Click the desktop to focus the remote keyboard, then type. Hold the left mouse button and drag to draw a selection box or move an item. Left, middle, and right clicks, the mouse wheel, two-finger trackpad scrolling, navigation keys, modifier shortcuts, and pasting text are supported. Scrolling moves the remote pointer to wherever you point and scrolls there. Shift with the wheel scrolls sideways, and Ctrl with the wheel still zooms the page. Amber appears only while the desktop is receiving your input: around the picture, on its small picture and on the **Control** button. **Watch** stops your input and **Control** resumes it. When video stops arriving, the viewer dims the last frame and holds input until the picture is live again. The base viewer URL opens in viewing mode in browsers that have not opened the private link.
@@ -186,7 +197,7 @@ Two options sit under **Mouse**, and each browser remembers its own:
 - **Follow my pointer** makes the desktop's pointer follow yours as it moves over the picture, so menus and buttons react to hovering. Without it the pointer moves only when you click or drag.
 - **Glide to clicks** makes the desktop's pointer glide to a new place instead of jumping there. The glide starts and stops gently, bows slightly off the straight line, and takes up to 0.4 seconds for a long trip. It applies to clicks, the start of a drag, and followed movement of 16 pixels or more.
 
-The link grants input access to its holder. The service uses HTTP on the configured LAN listener. Use a trusted network or a protected tunnel. Input travels over one WebSocket per viewer and runs in the order sent. Clicks are rejected if the desktop dimensions have changed since the displayed frame. After a failed input, the viewer shows the reason and the server discards whatever that viewer sent before it saw the failure. A viewer that disconnects during a drag releases the mouse button.
+The link grants input access to its holder. The service uses HTTP, which Tailscale encrypts between devices. On another network, use a protected tunnel. Input travels over one WebSocket per viewer and runs in the order sent. Clicks are rejected if the desktop dimensions have changed since the displayed frame. After a failed input, the viewer shows the reason and the server discards whatever that viewer sent before it saw the failure. A viewer that disconnects during a drag releases the mouse button.
 
 Use **Desktop resolution** under **Display** to change the remote desktop itself. Choose a preset, select **Match this window**, or choose **Custom…** and enter dimensions. If Windows cannot resize the live session, **Apply and reconnect** requests the size at connection time. WinControl remembers the last applied size for that target while the service runs. Edit a saved desktop's resolution to set its default across service restarts.
 

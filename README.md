@@ -42,7 +42,7 @@ The desktops shown are demo containers.
 You need a Linux host with Docker and Docker Compose.
 
 > [!WARNING]
-> By default the viewer listens on every network interface over plain HTTP, and **anyone who can reach port 8765 can watch the default desktop**. Read [Security](#security) before you start it.
+> By default only this machine and your [Tailscale](https://tailscale.com) devices can connect, and **any of them can watch the default desktop without logging in**. Read [Security](#security) before you start it.
 
 ```sh
 git clone https://github.com/deonthomasgy/wincontrol-go.git
@@ -53,7 +53,7 @@ install -m 755 docker/wincontrol ~/.local/bin/wincontrol
 wincontrol control-link
 ```
 
-Open the printed link in a browser on the same machine, choose **Desktops**, then **Add desktop**. For another computer, pass the address you will use, such as `wincontrol control-link http://192.168.1.10:8765`.
+Open the printed link in a browser on the same machine, choose **Desktops**, then **Add desktop**. For another computer, pass the Tailscale address you will use, such as `wincontrol control-link http://my-server:8765`. To use WinControl without Tailscale, [allow your network](#security) first.
 
 The container runs as user and group 1000 and mounts your home directory. If your IDs differ, set the variables described in the [Docker reference](docs/reference.md#docker).
 
@@ -106,9 +106,11 @@ The RDP client is built in with FreeRDP 3. Linux desktops need an SSH login by k
 
 ## Security
 
-- **Viewing the default desktop needs no login.** To keep it on the local machine, start the service with `--listen 127.0.0.1:8765`. In `compose.yaml`, that is `command: ["stream", "--listen", "127.0.0.1:8765"]`.
+- **Only this machine and Tailscale can connect.** To allow another network, start the service with `--allow`, such as `--allow tailscale,192.168.1.0/24`. In `compose.yaml`, that is `command: ["stream", "--allow", "tailscale,192.168.1.0/24"]`. To allow this machine only, use `--listen 127.0.0.1:8765`.
+- **Viewing the default desktop needs no login.** Every device that can connect can watch it. Tailscale access rules can limit which devices reach port 8765.
+- **Viewer URLs must use a known host name:** an IP address, a name without dots, or a Tailscale name ending in `.ts.net`. This stops other websites from reading the desktop through your browser. Allow another name with `--host desktop.example.com`.
 - **The control link gives full input access to every desktop.** Treat it like a password.
-- **Traffic to the viewer is not encrypted.** Use a trusted network or a tunnel such as SSH or a VPN. Do not expose the port to the internet.
+- **WinControl does not encrypt viewer traffic itself.** Tailscale does. On any other network, use a tunnel such as SSH or a VPN. Do not expose the port to the internet.
 - **Saved RDP and VNC passwords are stored unencrypted** in `~/.config/wincontrol/hosts.json`, readable only by your user.
 
 ## Documentation
