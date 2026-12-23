@@ -8,7 +8,8 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go *.c *.h viewer.html hosts.html ./
-RUN go vet . && go build -trimpath -o /out/wincontrol .
+ARG VERSION=dev
+RUN go vet . && go build -trimpath -ldflags "-X main.version=$VERSION" -o /out/wincontrol .
 
 FROM ubuntu:26.04
 RUN apt-get update \

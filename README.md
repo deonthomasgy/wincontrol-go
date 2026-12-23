@@ -48,6 +48,24 @@ Open the printed link in a browser on the same machine, choose **Saved hosts**, 
 
 The container runs as user and group 1000 and mounts your home directory. If your IDs differ, set the variables described in the [Docker reference](docs/reference.md#docker).
 
+### Releases
+
+Published versions are on the [releases page](https://github.com/deonthomasgy/wincontrol-go/releases), for amd64 and arm64:
+
+- `wincontrol_VERSION_linux_ARCH.tar.gz` connects to Windows and Linux. It is built for Ubuntu 24.04 and later, and needs the FreeRDP 3 libraries: `sudo apt install libfreerdp-client3-3 ffmpeg tesseract-ocr openssh-client`.
+- `wincontrol_VERSION_linux_ARCH_nofreerdp.tar.gz` is a static binary for Linux desktops only.
+- `SHA256SUMS` holds the checksums.
+
+To run the published container image instead of building it, use these commands in the cloned directory:
+
+```sh
+export WINCONTROL_IMAGE=ghcr.io/deonthomasgy/wincontrol-go:latest
+docker compose pull
+docker compose up -d --no-build
+```
+
+### Build from source
+
 To build without Docker, install Go 1.25 or later, a C compiler, `freerdp3-dev`, FFmpeg and Tesseract, then follow the [build instructions](docs/reference.md#build).
 
 ## Command line
@@ -100,3 +118,12 @@ The [reference guide](docs/reference.md) covers:
 go vet .
 go test ./...
 ```
+
+GitHub Actions tests and builds every push to `main` and every pull request. To publish a release, push a version tag:
+
+```sh
+git tag v1.2.3
+git push REMOTE v1.2.3   # the remote for the GitHub repository
+```
+
+This creates the GitHub release and the container image. A tag with a suffix, such as `v1.2.3-rc.1`, becomes a pre-release and leaves the `latest` image alone.

@@ -10,7 +10,8 @@
 services:
   wincontrol:
     build: .
-    image: wincontrol:local
+    # Set WINCONTROL_IMAGE to run a published image instead of building one.
+    image: ${WINCONTROL_IMAGE:-wincontrol:local}
     container_name: wincontrol
     command: ["stream"]
     restart: unless-stopped

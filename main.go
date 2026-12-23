@@ -22,6 +22,9 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
+// Release builds set this with -ldflags "-X main.version=...".
+var version = "dev"
+
 const usage = `Usage: wincontrol [global options] command [command options] [arguments]
 
 Commands
@@ -43,6 +46,7 @@ Commands
   dbl X Y                      Double-click
   key KEYSYM [KEYSYM...]       Send keys or chords such as ctrl+F4
   type TEXT                    Type literal text
+  version                      Print the wincontrol version
 
 Action options (before arguments)
   --shot FILE                  Save the screen following the action
@@ -350,6 +354,10 @@ func run(ctx context.Context, args []string) error {
 	}
 
 	action := global.Arg(0)
+	if action == "version" {
+		fmt.Println("wincontrol", version)
+		return nil
+	}
 	management := action == "connect" || action == "disconnect" || action == "sessions" || action == "hosts"
 	if targetNamed && (strings.TrimSpace(*target) == "" || management || action == "stream" || bridgeNamed) {
 		return errors.New("use --session NAME_OR_ID with a direct desktop command")
