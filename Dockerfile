@@ -1,5 +1,5 @@
 # wincontrol with its RDP client (libfreerdp 3), FFmpeg with VAAPI, Tesseract
-# and ImageMagick. See compose.yaml and README.md ("Docker").
+# and ImageMagick. See compose.yaml and docs/reference.md ("Docker").
 FROM ubuntu:26.04 AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends golang-go gcc libc6-dev pkg-config freerdp3-dev ca-certificates git \

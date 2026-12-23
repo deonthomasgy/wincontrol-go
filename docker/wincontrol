@@ -39,7 +39,7 @@ done
 [ "$command" = shot ] && check "$last"
 
 if ! docker container inspect -f '{{.State.Running}}' "$name" 2>/dev/null | grep -qx true; then
-	echo "wincontrol: the $name container is not running (start it with: cd ~/GODEV/wincontrol-go && docker compose up -d)" >&2
+	echo "wincontrol: the $name container is not running (start it with docker compose up -d in the wincontrol-go directory)" >&2
 	exit 1
 fi
 
